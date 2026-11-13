@@ -1,7 +1,24 @@
+# Installed packages and generated files (recreated by npm install / npm start)
 node_modules/
-.env
-data/*.db
-data/*.db-*
-*.log
 public/dist/
+*.log
+
+# Secrets: every .env file, including copies like .env.local or .env.backup,
+# except the empty template that documents the settings
+.env
+.env.*
+*.env
+!.env.example
+
+# Databases and copies of them, anywhere in the project (they hold customer details)
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.bak
+
+# Backups and exports of shop data (e.g. the newsletter list downloaded from /admin)
 data/catalog-backups/
+backup/
+backups/
+*.csv
