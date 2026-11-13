@@ -10,7 +10,8 @@ import { watchPhotos } from './lib/images.js';
 import { createCatalog } from './lib/catalog.js';
 import { openDb } from './lib/db.js';
 import { createRazorpay } from './lib/razorpay.js';
-import { createRateLimiter } from './lib/ratelimit.js';
+import { createRateLimiter, createRedisRateLimiter } from './lib/ratelimit.js';
+import { openRedis, isPlainRemoteRedis } from './lib/redis.js';
 import { createGoogleVerifier, createSessions, createCookieJar } from './lib/auth.js';
 import { createPresence } from './lib/presence.js';
 import { createAccountModule } from './routes/account.js';
@@ -63,7 +64,11 @@ export function createApp(overrides = {}) {
   const catalog = createCatalog({ catalogFile: config.catalogFile, publicDir: config.publicDir, log });
   const db = openDb(config.dbFile);
   const razorpay = config.razorpay ? createRazorpay(config.razorpay, overrides.fetch) : null;
-  const hit = createRateLimiter();
+  // Rate limits: in Redis when REDIS_URL is set (shared by every server process, kept across
+  // restarts), otherwise in this process's memory. The Redis limiter falls back to memory by itself.
+  const memoryHit = createRateLimiter();
+  const redis = config.redisUrl ? openRedis({ url: config.redisUrl, log }) : null;
+  const hit = redis ? createRedisRateLimiter({ redis, fallback: memoryHit, log, prefix: config.redisPrefix }) : memoryHit;
 
   // `styleHash` allows exactly one inline <style> block: our own minified stylesheet.
   const buildCsp = (styleHash) => [
@@ -150,8 +155,9 @@ export function createApp(overrides = {}) {
     return req.socket.remoteAddress || 'unknown';
   }
 
-  function limit(req, bucket, max, windowMs) {
-    const r = hit(`${bucket}:${clientIp(req)}`, max, windowMs);
+  /** Throws 429 when this IP is over the limit. ALWAYS `await` it: with Redis the answer is asynchronous. */
+  async function limit(req, bucket, max, windowMs) {
+    const r = await hit(`${bucket}:${clientIp(req)}`, max, windowMs);
     if (!r.ok) throw new HttpError(429, 'RATE_LIMITED', 'Too many requests. Please wait a little and try again.', { retryAfter: r.retryAfter });
   }
 
@@ -219,7 +225,7 @@ export function createApp(overrides = {}) {
   // ---------- API handlers ----------
 
   async function createOrder(req, res) {
-    limit(req, 'order', 12, 10 * 60_000);
+    await limit(req, 'order', 12, 10 * 60_000);
     checkOrigin(req);
     const co = checkoutInfo();
     if (co.mode === 'disabled') throw new HttpError(503, 'CHECKOUT_DISABLED', 'Online ordering is not open yet.');
@@ -282,7 +288,7 @@ export function createApp(overrides = {}) {
   }
 
   async function verifyPayment(req, res) {
-    limit(req, 'verify', 20, 10 * 60_000);
+    await limit(req, 'verify', 20, 10 * 60_000);
     checkOrigin(req);
     if (!razorpay) throw new HttpError(503, 'CHECKOUT_DISABLED', 'Online payment is not available.');
     const b = await readJson(req, 4096);
@@ -305,7 +311,7 @@ export function createApp(overrides = {}) {
   }
 
   async function razorpayWebhook(req, res) {
-    limit(req, 'webhook', 300, 60_000);
+    await limit(req, 'webhook', 300, 60_000);
     if (!razorpay || !razorpay.hasWebhookSecret) throw new HttpError(503, 'WEBHOOK_DISABLED', 'Webhook is not configured.');
     const raw = await readBody(req, 256 * 1024);
     if (!razorpay.verifyWebhook(raw, String(req.headers['x-razorpay-signature'] || ''))) throw new HttpError(400, 'BAD_SIGNATURE', 'Invalid signature.');
@@ -323,8 +329,8 @@ export function createApp(overrides = {}) {
     sendJson(res, 200, { ok: true });
   }
 
-  function getOrder(req, res, token) {
-    limit(req, 'order-view', 60, 60_000);
+  async function getOrder(req, res, token) {
+    await limit(req, 'order-view', 60, 60_000);
     const o = db.byTokenHash(sha256(token));
     if (!o) throw new HttpError(404, 'NOT_FOUND', 'Order not found.');
     sendJson(res, 200, {
@@ -336,7 +342,7 @@ export function createApp(overrides = {}) {
   }
 
   async function lookupOrder(req, res) {
-    limit(req, 'lookup', 8, 15 * 60_000);
+    await limit(req, 'lookup', 8, 15 * 60_000);
     checkOrigin(req);
     const b = await readJson(req, 2048);
     const ref = cleanText(b.ref).toUpperCase();
@@ -348,7 +354,7 @@ export function createApp(overrides = {}) {
   }
 
   async function subscribe(req, res) {
-    limit(req, 'newsletter', 5, 60 * 60_000);
+    await limit(req, 'newsletter', 5, 60 * 60_000);
     checkOrigin(req);
     const b = await readJson(req, 2048);
     const email = normaliseEmail(b.email);
@@ -358,7 +364,7 @@ export function createApp(overrides = {}) {
   }
 
   async function api(req, res, pathname) {
-    limit(req, 'api', 240, 60_000);
+    await limit(req, 'api', 240, 60_000);
     const route = `${req.method} ${pathname}`;
     if (route === 'GET /api/catalog') {
       const data = JSON.stringify(catalog.toPublic(checkoutInfo()));
@@ -532,7 +538,16 @@ export function createApp(overrides = {}) {
   server.headersTimeout = 15_000;
   server.keepAliveTimeout = 5_000;
   server.maxHeadersCount = 60;
-  server.on('close', () => { try { db.close(); } catch { /* already closed */ } });
+  server.on('close', () => {
+    try { db.close(); } catch { /* already closed */ }
+    redis?.close().catch(() => { /* already closed */ });
+  });
+  /** Resolves true once Redis is connected (or at once when Redis is not used), false after `ms`. */
+  const redisReady = (ms) => (redis ? redis.ready(ms) : Promise.resolve(true));
+  /** Disconnects from Redis. Tests await this so no open connection keeps the process alive. */
+  const closeRedis = () => (redis ? redis.close() : Promise.resolve());
+  /** Where rate limits are counted right now: 'redis' or 'memory'. */
+  const rateLimitBackend = () => hit.backend();
   /** Switches the site to the minified bundles produced by buildAssets(). */
   function setAssets(built) {
     assets = built;
@@ -545,7 +560,7 @@ export function createApp(overrides = {}) {
       }
     } catch { /* keep the linked stylesheet */ }
   }
-  return { server, config, db, checkoutInfo, setAssets };
+  return { server, config, db, checkoutInfo, setAssets, redisReady, closeRedis, rateLimitBackend };
 }
 
 // Start only when run directly (node server/server.js), not when imported by tests.
@@ -564,10 +579,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (config.isProd && !config.publicOrigin) console.warn('[config] PUBLIC_ORIGIN is not set - set it to your live https:// address.');
   if (config.razorpay && !config.razorpay.webhookSecret) console.warn('[config] RAZORPAY_WEBHOOK_SECRET is not set - payments confirm only via the browser, webhooks are off.');
   if (config.razorpay && config.isProd && !config.razorpay.live) console.warn('[config] Running in production with Razorpay TEST keys.');
+  if (config.redisUrl && config.isProd && isPlainRemoteRedis(config.redisUrl)) console.warn('[config] REDIS_URL uses plain redis:// to another computer - use rediss:// so the connection (and its password) is encrypted.');
   server.listen(config.port, config.host, () => {
     const co = checkoutInfo();
     console.log(`Bunayi Baby is running at http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${server.address().port}`);
     console.log(`Checkout: ${co.mode}${co.reason ? ` (${co.reason})` : ''}`);
+    console.log(`Rate limits: ${config.redisUrl ? 'shared in Redis (this server\'s memory is used while Redis is unreachable)' : 'kept in this server\'s memory (set REDIS_URL to share them via Redis)'}`);
   });
   const stop = () => server.close(() => process.exit(0));
   process.on('SIGINT', stop);

@@ -42,6 +42,20 @@ function readAdmin() {
   return { email, totpSecret };
 }
 
+/**
+ * REDIS_URL (optional): where the shared rate-limit counters live, e.g. redis://localhost:6379 or
+ * rediss://user:password@host:6380 (rediss = encrypted). Empty = keep them in this server's memory.
+ */
+export function parseRedisUrl(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return '';
+  let url;
+  try { url = new URL(text); } catch { throw new Error('REDIS_URL is not a valid address. Example: redis://localhost:6379'); }
+  if (url.protocol !== 'redis:' && url.protocol !== 'rediss:') throw new Error('REDIS_URL must start with redis:// or rediss:// (encrypted).');
+  if (!url.hostname) throw new Error('REDIS_URL needs a host name, e.g. redis://localhost:6379');
+  return text;
+}
+
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 /**
@@ -73,6 +87,8 @@ export const config = Object.freeze({
   googleClientId: readGoogleClientId(),
   admin: readAdmin(),
   razorpay: readRazorpay(),
+  redisUrl: parseRedisUrl(env.REDIS_URL),
+  redisPrefix: 'bb:rl:', // every rate-limit key starts with this
   dataDir,
   catalogFile: path.join(dataDir, 'catalog.json'),
   dbFile: path.join(dataDir, 'bunayi.db'),

@@ -202,7 +202,7 @@ export function createAccountModule(ctx) {
   }
 
   async function login(req, res) {
-    limit(req, 'account-login', 10, 10 * 60_000);
+    await limit(req, 'account-login', 10, 10 * 60_000);
     const body = await readJson(req, 8192);
 
     // Rotation: whatever session this browser had before is ended first; a successful sign-in
@@ -266,7 +266,7 @@ export function createAccountModule(ctx) {
   }
 
   async function putAddress(req, res) {
-    limit(req, 'account-write', 120, 60_000);
+    await limit(req, 'account-write', 120, 60_000);
     const c = requireCustomer(req);
     const body = await readJson(req, 4096);
     const input = {};
@@ -290,7 +290,7 @@ export function createAccountModule(ctx) {
   }
 
   async function putLists(req, res) {
-    limit(req, 'account-write', 120, 60_000);
+    await limit(req, 'account-write', 120, 60_000);
     const c = requireCustomer(req);
     const body = await readJson(req, 16 * 1024);
     if (!Array.isArray(body.cart) || !Array.isArray(body.wishlist)) throw new HttpError(400, 'BAD_REQUEST', 'The request was not valid.');
@@ -308,7 +308,7 @@ export function createAccountModule(ctx) {
    */
   async function ping(req, res) {
     // Generous: many shoppers can share one internet address (mobile networks, offices).
-    limit(req, 'presence', 120, 60_000);
+    await limit(req, 'presence', 120, 60_000);
     const body = await readJson(req, 512);
     if (body.leaving === true) presence.leave(body.visitor);
     else {

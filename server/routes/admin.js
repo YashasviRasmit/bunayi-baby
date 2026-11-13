@@ -185,7 +185,7 @@ export function createAdminModule(ctx) {
   }
 
   async function login(req, res) {
-    limit(req, 'admin-login', 10, 15 * 60_000);
+    await limit(req, 'admin-login', 10, 15 * 60_000);
     requireConfigured();
     const b = await readJson(req, 8192);
     let who;
@@ -221,7 +221,7 @@ export function createAdminModule(ctx) {
   }
 
   async function verifyCode(req, res) {
-    limit(req, 'admin-code', 15, 15 * 60_000);
+    await limit(req, 'admin-code', 15, 15 * 60_000);
     requireConfigured();
     const token = cookies.read(req, COOKIE);
     const s = token ? sessions.get(token, 'admin') : null;

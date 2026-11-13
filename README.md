@@ -153,6 +153,18 @@ If your phone is lost: `npm run admin-setup -- --reset` creates a new secret (sc
 signs out every admin session. `--reset-google` forgets the Google account remembered at your first
 sign-in, and `--signout-all` signs out every admin session.
 
+## Optional: Redis for the rate limits
+
+The site counts how often each visitor's internet address uses things like order tracking and
+sign-in, and slows down anyone who goes over the limit. By default these counters live in the
+site's own memory, which is fine for one server, but they reset whenever the site restarts.
+
+If you set `REDIS_URL=` in `.env` (see `.env.example`), the counters are kept in **Redis** instead:
+a small, very fast database program. They then survive restarts and are shared if you ever run
+more than one copy of the site. Redis 7 or newer is needed; most hosting services offer it as an
+add-on. If Redis stops answering, nothing breaks: the site carries on counting in memory and
+switches back by itself once Redis is reachable again. Restart the site after changing `REDIS_URL`.
+
 ## Before going live
 
 - [ ] Real photos added, real prices set, `pricesFinal` is `true`.
@@ -214,7 +226,8 @@ public/                  everything the browser loads
   admin/                 the admin page (/admin)
 server/server.js         web server, API, security headers
 server/lib/              settings, database, catalogue, Google sign-in + sessions (auth.js),
-                         Razorpay, rate limiter, photo optimiser, minifier, live visitors (presence.js)
+                         Razorpay, rate limiter (ratelimit.js) + optional Redis connection (redis.js),
+                         photo optimiser, minifier, live visitors (presence.js)
 server/routes/           account.js (customer accounts, live-visitor pings),
                          admin*.js (admin page; admin-insights.js = dashboard numbers)
 server/tools/            orders.js (order tool), admin-setup.js (authenticator setup)

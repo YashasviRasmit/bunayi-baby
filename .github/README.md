@@ -6,8 +6,8 @@
 
 A full-stack e-commerce site for a small handmade-crochet business, built **without a framework**:
 a vanilla-JavaScript single-page storefront, a hand-written Node.js HTTP server and SQLite.
-It has three runtime dependencies (`esbuild`, `sharp`, `qrcode`), 54 automated tests, and
-security and speed designed in from the start.
+It has four runtime dependencies (`esbuild`, `sharp`, `qrcode` and the official Redis client
+`@redis/client`), 63 automated tests, and security and speed designed in from the start.
 
 **Highlights**
 
@@ -17,6 +17,8 @@ security and speed designed in from the start.
 - Owner-only admin page behind Google sign-in **plus** an authenticator-app code (TOTP), with an audit log
 - Admin dashboard: sales, customers, best sellers, live visitors; product, price and photo management
 - Photo pipeline: originals dropped in a folder become responsive WebP images automatically
+- Per-IP rate limits kept in Redis when configured (shared between server processes, kept across
+  restarts), with automatic fallback to in-memory counting if Redis is unreachable
 
 ---
 
@@ -57,6 +59,7 @@ flowchart LR
     PH["photos/ to public/images<br/>WebP, 3 sizes"]
   end
 
+  RD[("Redis - optional<br/>rate-limit counters")]
   G["Google<br/>Identity Services + public keys"]
   R["Razorpay<br/>Orders API, Checkout, webhooks"]
 
@@ -72,6 +75,7 @@ flowchart LR
   LIB --> CAT
   LIB --> DB
   LIB --> PH
+  LIB -.->|"rate-limit counters"| RD
   LIB -- "verify ID token" --> G
   LIB -- "create order" --> R
   SPA -- "payment window" --> R
@@ -149,13 +153,14 @@ switch on as their settings are added to `.env`:
 | Orders without online payment | `ALLOW_ORDER_REQUESTS=true` |
 | Customer sign-in | `GOOGLE_CLIENT_ID` (a Google OAuth "Web application" client) |
 | Admin page `/admin` | `GOOGLE_CLIENT_ID`, `ADMIN_EMAIL`, and `ADMIN_TOTP_SECRET` (created by `npm run admin-setup`) |
+| Shared rate limits | `REDIS_URL` (Redis 7+, e.g. `redis://localhost:6379`; `rediss://` for an encrypted remote one) |
 | Going live | `NODE_ENV=production`, `HOST=0.0.0.0`, `PUBLIC_ORIGIN=https://...`, `TRUST_PROXY=true` behind a proxy |
 
 Other commands:
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Runs the 54 automated tests |
+| `npm test` | Runs the 63 automated tests (2 of them need a Redis, see below) |
 | `npm run dev` | Restarts the server when server files change |
 | `npm run orders` | Lists orders; `orders show BB-XXXXXXXX`, `orders set BB-XXXXXXXX shipped` |
 | `npm run admin-setup` | Creates the authenticator secret and shows a QR code in the terminal |
@@ -171,9 +176,17 @@ main [README.md](../README.md).
 npm test
 ```
 
-54 tests in 6 files, using Node's built-in test runner (`node:test`) and no test framework. Each test
+63 tests in 7 files, using Node's built-in test runner (`node:test`) and no test framework. Each test
 starts a **real HTTP server on a random port** with its own temporary data folder, database and
 photos folder, so tests never touch real data and can run in any order.
+
+Two tests need a real Redis and run only when `TEST_REDIS_URL` is set (they are reported as skipped
+otherwise). With it set, every test server also keeps its rate limits in that Redis, each under its
+own random key prefix, so the whole suite doubles as an integration test of the Redis path:
+
+```bash
+TEST_REDIS_URL=redis://localhost:6379 npm test
+```
 
 | File | Covers |
 | --- | --- |
@@ -183,6 +196,7 @@ photos folder, so tests never touch real data and can run in any order.
 | [`admin.test.js`](../test/admin.test.js) | Two-step admin sign-in, TOTP replay and lockout, every data route refusing anonymous access, catalogue editing, photo uploads, CSV formula injection |
 | [`dashboard.test.js`](../test/dashboard.test.js) | Dashboard numbers, live visitors, activity log |
 | [`hardening.test.js`](../test/hardening.test.js) | Start-up safety check, rate-limiter memory cap |
+| [`redis.test.js`](../test/redis.test.js) | Redis rate limiter: the exact transaction sent, fallback to memory when Redis is missing, failing, slow or answering nonsense, a server with unreachable Redis still limiting, every `limit()` call awaited; with a real Redis: key expiry, two servers sharing one limit, limits surviving a restart |
 
 Google sign-in is tested with a **fake Google**: the test helper generates its own RSA key pair, hands
 the server its public half as "Google's" key set and signs ID tokens with the private half, so forged, expired, wrong-audience and replayed tokens can all
@@ -191,7 +205,8 @@ RFC's own test vector.
 
 GitHub Actions ([`.github/workflows/test.yml`](workflows/test.yml)) runs the suite on every push and
 pull request on Linux (Node 22.13, the minimum, plus 22.x and 24.x) and Windows, after a syntax check
-of every browser file and a dependency audit.
+of every browser file and a dependency audit. A second job starts a real Redis 7 service and runs the
+whole suite again with `TEST_REDIS_URL` set.
 
 ---
 
@@ -207,7 +222,7 @@ of every browser file and a dependency audit.
 | Stolen database copy | Sessions and order links stored only as SHA-256 hashes of 256-bit random tokens |
 | Forged Google sign-in | ID token checked on the server: RS256 signature against Google's published keys, issuer, audience, expiry, issued within 10 minutes, verified email |
 | Admin account takeover | Google account pinned at first sign-in **and** a TOTP code; each code usable once; 5 tries per attempt; a 1-hour pause after 10 wrong codes; 30-minute idle and 8-hour absolute session limits; audit log |
-| Guessing order numbers or codes | Per-IP rate limits on every endpoint; generic error messages that never say which part was wrong |
+| Guessing order numbers or codes | Per-IP rate limits on every endpoint (shared through Redis when configured, so a second server does not double the allowance); generic error messages that never say which part was wrong |
 | Malicious uploads | Image type detected from the file's bytes, then fully decoded by `sharp`; size and pixel limits; the server builds every file name |
 | Path traversal | Static files served only from `public/`, only known extensions, no dot-files or `..` |
 | SQL injection | Prepared statements only |
@@ -244,7 +259,8 @@ performance 95 to 98, largest contentful paint 1.8 to 2.3 s on the home, shop, p
 | **SQLite** via the built-in `node:sqlite` | Zero setup, one file to back up, fast for a small shop | One writer at a time and one machine; `node:sqlite` is still marked experimental by Node.js |
 | **Catalogue as a JSON file** rather than database tables | The owner can edit it by hand; easy to back up and diff | Writes need care: done with validation, optimistic version checks, atomic rename and automatic backups |
 | **Single-page app with a server-filled shell** | Instant page changes; the first screen draws from inlined data | Every URL returns the same HTML, so link previews and search engines see generic page titles |
-| **Rate limits and live visitors in memory** | No extra service to run | Reset on restart; not shared between several server processes |
+| **Rate limits in Redis, optional, with memory fallback** | Counters survive restarts and are shared between processes; one atomic `MULTI` per request; a Redis outage only downgrades limits to per-process instead of taking the site down or letting requests hang (250 ms timeout, no offline queue) | One more service to run in production; during an outage each process counts on its own, so the effective limit briefly multiplies by the number of processes |
+| **Live visitors in memory** | No extra service; the data is only useful for about a minute anyway | Resets on restart; with several processes each one sees only its own visitors |
 | **Bundling at server start-up** instead of a separate build step | One command (`npm start`) for a non-developer owner | Start-up takes a moment longer; front-end edits need a restart |
 | **Google sign-in only** (no passwords) | No passwords to store, hash or reset | Customers without a Google account must check out as guests (guest checkout is always available) |
 | **TOTP for the admin second factor** | Works with any authenticator app, no extra service | Phishable in theory, unlike passkeys / WebAuthn |
@@ -257,7 +273,8 @@ performance 95 to 98, largest contentful paint 1.8 to 2.3 s on the home, shop, p
 The design targets a small shop on a single server. Moving to many servers or heavy traffic would mean:
 
 1. **Database:** move from SQLite to PostgreSQL so several server processes can write at once.
-2. **Shared state:** move sessions, rate limits and live-visitor counts to Redis.
+2. **Shared state:** rate limits already go through Redis when `REDIS_URL` is set; live-visitor counts
+   (and possibly sessions) would move there too.
 3. **Background jobs:** send emails and notifications from a queue with retries, instead of in the request.
 4. **Images:** serve photos from object storage through a CDN.
 5. **SEO and link previews:** render page titles, descriptions and Open Graph tags on the server for each
@@ -279,12 +296,12 @@ public/              everything the browser downloads
   dist/              generated minified bundles (not committed)
 server/
   server.js          HTTP server, security headers, static files, core API
-  lib/               config, db, catalog, auth, razorpay, ratelimit, images, assets, presence
+  lib/               config, db, catalog, auth, razorpay, ratelimit + redis, images, assets, presence
   routes/            account.js, admin.js, admin-catalog.js, admin-photos.js, admin-totp.js, admin-insights.js
   tools/             command-line tools (orders, admin setup)
 data/catalog.json    products, prices and shop settings
 photos/              original product photos (converted to public/images/)
-test/                54 tests + shared helpers (temporary servers, fake Google, TOTP)
+test/                63 tests + shared helpers (temporary servers, fake Google, TOTP, Redis prefixes)
 docs/                technical report: decisions, challenges, roadmap
 ```
 

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { createApp } = await import('../server/server.js');
 const { validateDetails, priceCart, normalisePhone, cleanText } = await import('../public/js/shared/rules.js');
+const { TEST_REDIS_URL, testRedisPrefix, waitForRedis } = await import('./helpers.js');
 const quiet = { info() {}, warn() {}, error() {} };
 
 const DETAILS = { name: 'Asha Rao', email: 'Asha@Example.com', phone: '+91 98765 43210', line1: '12 Lake View Road', line2: '', city: 'Pune', state: 'Maharashtra', pincode: '411001', notes: '' };
@@ -22,15 +23,17 @@ async function start({ pricesFinal = true, razorpay = null, allowOrderRequests =
   catalog.store.shipping = { flatFee: 60, freeAbove: 500 };
   mutate?.(catalog);
   fs.writeFileSync(path.join(dataDir, 'catalog.json'), JSON.stringify(catalog));
-  const app = createApp({
-    log: quiet,
-    fetch: fetchImpl,
-    config: { dataDir, catalogFile: path.join(dataDir, 'catalog.json'), dbFile: path.join(dataDir, 'test.db'), razorpay, allowOrderRequests, publicOrigin: '', isProd: false, trustProxy: false },
-  });
+  const config = {
+    dataDir, catalogFile: path.join(dataDir, 'catalog.json'), dbFile: path.join(dataDir, 'test.db'), razorpay, allowOrderRequests,
+    publicOrigin: '', isProd: false, trustProxy: false, redisUrl: TEST_REDIS_URL, redisPrefix: testRedisPrefix(),
+  };
+  const app = createApp({ log: quiet, fetch: fetchImpl, config });
+  await waitForRedis(app, config);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const post = (url, body, headers = {}) => fetch(base + url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
   const stop = () => new Promise((r) => { app.server.closeAllConnections(); app.server.close(r); })
+    .then(() => app.closeRedis())
     .then(() => { try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 }); } catch { /* harmless */ } });
   return { app, base, post, stop };
 }

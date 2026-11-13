@@ -14,6 +14,27 @@ export const ADMIN_SUB = '2000000000002';
 export const ADMIN_TOTP_SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 export const quiet = { info() {}, warn() {}, error() {} };
 
+/**
+ * Redis for tests: only TEST_REDIS_URL is used (never REDIS_URL from .env, which may be a real
+ * shop's Redis). Unset = test servers keep rate limits in memory. GitHub's test run sets it.
+ */
+export const TEST_REDIS_URL = process.env.TEST_REDIS_URL || '';
+/** A key prefix of its own for each test server, so tests sharing one Redis never meet. */
+export const testRedisPrefix = () => `bbtest:${crypto.randomBytes(6).toString('hex')}:`;
+
+/**
+ * When a test server uses Redis, waits until it is connected (else the first requests would be
+ * counted in memory and rate-limit tests would see split counts). Fails loudly instead of quietly
+ * testing the memory fallback when TEST_REDIS_URL was given but Redis cannot be reached.
+ */
+export async function waitForRedis(app, cfg) {
+  if (!cfg.redisUrl) return;
+  if (!(await app.redisReady(10_000))) {
+    await app.closeRedis();
+    throw new Error(`Redis at ${cfg.redisUrl} did not answer within 10 s (TEST_REDIS_URL is set).`);
+  }
+}
+
 /** A fake Google: signs ID tokens with a local RSA key and serves the matching key set. */
 export function fakeGoogle() {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -59,7 +80,7 @@ export function totp(base32Secret, { stepOffset = 0, at = Date.now() } = {}) {
  * Starts a real server on a random port with its own temporary data + photos folders and the
  * fake Google wired in. Returns helpers for requests with cookies.
  */
-export async function startApp({ pricesFinal = true, allowOrderRequests = true, admin = true, google = true, mutate, config = {} } = {}) {
+export async function startApp({ pricesFinal = true, allowOrderRequests = true, admin = true, google = true, mutate, config = {}, waitRedis = true } = {}) {
   const { createApp } = await import('../server/server.js');
   const g = fakeGoogle();
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bunayi-test-'));
@@ -71,18 +92,16 @@ export async function startApp({ pricesFinal = true, allowOrderRequests = true, 
   mutate?.(catalog);
   const catalogFile = path.join(dataDir, 'catalog.json');
   fs.writeFileSync(catalogFile, JSON.stringify(catalog, null, 2));
-  const app = createApp({
-    log: quiet,
-    fetch: g.fetchImpl,
-    photosDir,
-    config: {
-      dataDir, catalogFile, dbFile: path.join(dataDir, 'test.db'), razorpay: null, allowOrderRequests,
-      publicOrigin: '', isProd: false, trustProxy: false,
-      googleClientId: google ? TEST_CLIENT_ID : '',
-      admin: admin ? { email: ADMIN_EMAIL, totpSecret: ADMIN_TOTP_SECRET } : { email: '', totpSecret: '' },
-      ...config,
-    },
-  });
+  const cfg = {
+    dataDir, catalogFile, dbFile: path.join(dataDir, 'test.db'), razorpay: null, allowOrderRequests,
+    publicOrigin: '', isProd: false, trustProxy: false,
+    googleClientId: google ? TEST_CLIENT_ID : '',
+    admin: admin ? { email: ADMIN_EMAIL, totpSecret: ADMIN_TOTP_SECRET } : { email: '', totpSecret: '' },
+    redisUrl: TEST_REDIS_URL, redisPrefix: testRedisPrefix(),
+    ...config,
+  };
+  const app = createApp({ log: quiet, fetch: g.fetchImpl, photosDir, config: cfg });
+  if (waitRedis) await waitForRedis(app, cfg);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
 
@@ -108,6 +127,7 @@ export async function startApp({ pricesFinal = true, allowOrderRequests = true, 
   }
   // Stops the server (which closes its database) and deletes this test's temporary folder.
   const stop = () => new Promise((r) => { app.server.closeAllConnections(); app.server.close(r); })
+    .then(() => app.closeRedis()) // an open Redis connection would keep the test process running
     .then(() => { try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 }); } catch { /* Windows may still hold a file; harmless */ } });
   return { app, base, google: g, catalogFile, dataDir, photosDir, request, cookieFrom, stop };
 }
