@@ -40,7 +40,8 @@ seconds and automatically:
 - makes three sizes (1200, 800 and 480 px wide) so phones download a small file,
 - fixes sideways phone photos and removes hidden data such as GPS location.
 
-Your originals stay in `photos/` untouched and are never shown to visitors. If the site was not
+Your originals stay in `photos/` untouched: they are never shown to visitors and are not uploaded
+to GitHub (only the converted WebP copies are). If the site was not
 running, the photos are converted the next time it starts.
 
 | Product | First photo | More photos (optional) |

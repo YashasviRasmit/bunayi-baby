@@ -261,7 +261,7 @@ performance 95 to 98, largest contentful paint 1.8 to 2.3 s on the home, shop, p
 | **Single-page app with a server-filled shell** | Instant page changes; the first screen draws from inlined data | Every URL returns the same HTML, so link previews and search engines see generic page titles |
 | **Rate limits in Redis, optional, with memory fallback** | Counters survive restarts and are shared between processes; one atomic `MULTI` per request; a Redis outage only downgrades limits to per-process instead of taking the site down or letting requests hang (250 ms timeout, no offline queue) | One more service to run in production; during an outage each process counts on its own, so the effective limit briefly multiplies by the number of processes |
 | **Live visitors in memory** | No extra service; the data is only useful for about a minute anyway | Resets on restart; with several processes each one sees only its own visitors |
-| **Bundling at server start-up** instead of a separate build step | One command (`npm start`) for a non-developer owner | Start-up takes a moment longer; front-end edits need a restart |
+| **Bundling at server start-up** instead of a separate build step | One command (`npm start`) runs everything, so day-to-day running stays simple for a non-technical shop owner | Start-up takes a moment longer; front-end edits need a restart |
 | **Google sign-in only** (no passwords) | No passwords to store, hash or reset | Customers without a Google account must check out as guests (guest checkout is always available) |
 | **TOTP for the admin second factor** | Works with any authenticator app, no extra service | Phishable in theory, unlike passkeys / WebAuthn |
 | **No TypeScript** | No compile step; runs as written | Type errors are caught by tests and reviews rather than the compiler |
@@ -300,7 +300,7 @@ server/
   routes/            account.js, admin.js, admin-catalog.js, admin-photos.js, admin-totp.js, admin-insights.js
   tools/             command-line tools (orders, admin setup)
 data/catalog.json    products, prices and shop settings
-photos/              original product photos (converted to public/images/)
+photos/              original product photos (kept locally, not in the repository; converted into public/images/)
 test/                63 tests + shared helpers (temporary servers, fake Google, TOTP, Redis prefixes)
 docs/                technical report: decisions, challenges, roadmap
 ```

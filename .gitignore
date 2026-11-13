@@ -22,3 +22,7 @@ data/catalog-backups/
 backup/
 backups/
 *.csv
+
+# Original product photos stay on the owner's computer; the site serves the converted
+# WebP copies in public/images/, which are committed
+photos/
