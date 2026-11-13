@@ -50,7 +50,7 @@ flowchart LR
     FD["server/server.js<br/>security headers + CSP, rate limits,<br/>origin checks, static files, core API"]
     ACC["routes/account.js<br/>customer sign-in, orders,<br/>address, synced bag"]
     AD["routes/admin*.js<br/>Google + TOTP sign-in, orders,<br/>catalogue, photos, dashboard"]
-    LIB["server/lib<br/>auth, db, catalog, razorpay,<br/>images, assets, presence, ratelimit"]
+    LIB["server/lib<br/>auth, db, catalog, razorpay,<br/>images, assets, presence,<br/>ratelimit + redis"]
   end
 
   subgraph D["Local disk"]
@@ -83,8 +83,9 @@ flowchart LR
 ```
 
 **How a request flows.** Every request enters [`server/server.js`](../server/server.js), which sets
-the security headers, applies a per-IP rate limit, rejects cross-site writes, and then either serves a
-static file, returns the app shell, or routes the API call. Customer and admin features live in
+the security headers, applies a per-IP rate limit (counted in Redis when `REDIS_URL` is set, otherwise
+in the process's memory, which is also the fallback whenever Redis is unreachable), rejects cross-site
+writes, and then either serves a static file, returns the app shell, or routes the API call. Customer and admin features live in
 separate modules ([`routes/account.js`](../server/routes/account.js),
 [`routes/admin.js`](../server/routes/admin.js)) that receive a frozen context object (database,
 session store, helpers) rather than importing global state.
