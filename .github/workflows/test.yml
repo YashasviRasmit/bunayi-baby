@@ -1,0 +1,57 @@
+# Runs the automated tests on every push and pull request.
+# Linux on the minimum supported Node.js (22.13, needed for node:sqlite) plus current 22.x and 24.x,
+# and Windows (where the shop owner runs the site). Tests use temporary folders only, and no
+# secrets are needed: Google sign-in and Razorpay are replaced by fakes inside the tests.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node: ['22.13', '22.x', '24.x']
+        include:
+          - os: windows-latest
+            node: '24.x'
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install exactly the locked dependencies
+        run: npm ci
+
+      - name: Syntax-check every browser file
+        shell: bash
+        run: |
+          for f in public/js/*.js public/js/shared/*.js public/admin/*.js; do
+            node --check "$f"
+          done
+
+      - name: Check dependencies for known vulnerabilities
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Run the tests
+        run: npm test

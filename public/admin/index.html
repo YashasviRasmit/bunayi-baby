@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Bunayi Baby · Admin</title>
+  <meta name="theme-color" content="#FFF9F1">
+  <link rel="icon" href="/images/brand/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/admin/admin.css">
+  <script type="module" src="/admin/admin.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-name">Bunayi Baby</span> <span class="brand-tag">admin</span></div>
+    <nav class="tabs" id="tabs" hidden aria-label="Admin sections">
+      <button type="button" data-tab="dashboard">Dashboard</button>
+      <button type="button" data-tab="orders">Orders</button>
+      <button type="button" data-tab="products">Products &amp; prices</button>
+      <button type="button" data-tab="photos">Photos</button>
+      <button type="button" data-tab="newsletter">Newsletter</button>
+      <button type="button" data-tab="activity">Activity</button>
+    </nav>
+    <button type="button" class="btn btn-quiet" id="signout" hidden>Sign out</button>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <div class="notice" id="flash" role="status" aria-live="polite" hidden></div>
+
+    <section class="card narrow" id="view-loading">
+      <p class="muted">Loading…</p>
+    </section>
+
+    <section class="card narrow" id="view-setup" hidden>
+      <h1>Admin sign-in is switched off</h1>
+      <p>For safety, the admin page stays locked until all of these are set in the <code>.env</code> file next to the site:</p>
+      <ul id="setup-missing" class="setup-list"></ul>
+      <ol class="steps">
+        <li><code>GOOGLE_CLIENT_ID</code> - from Google Cloud Console (see <code>.env.example</code>).</li>
+        <li><code>ADMIN_EMAIL</code> - the one Gmail address allowed in, e.g. <code>ADMIN_EMAIL=yourname@gmail.com</code></li>
+        <li><code>ADMIN_TOTP_SECRET</code> - do not type it: run <code>npm run admin-setup</code> and scan the QR code with an authenticator app.</li>
+      </ol>
+      <p>Then restart the site and reload this page.</p>
+    </section>
+
+    <section class="card narrow" id="view-signin" hidden>
+      <h1>Admin sign-in</h1>
+      <div id="step-google">
+        <p>Step 1 of 2: sign in with the shop's admin Google account.</p>
+        <div id="google-button" class="google-button"></div>
+        <p class="muted small" id="google-wait">Loading Google sign-in…</p>
+      </div>
+      <form id="step-code" hidden autocomplete="off" novalidate>
+        <p>Step 2 of 2: open your authenticator app and type the 6-digit code for <strong>Bunayi Baby</strong>.</p>
+        <label class="field">
+          <span>6-digit code</span>
+          <input id="code" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" required>
+        </label>
+        <div class="row">
+          <button type="submit" class="btn">Continue</button>
+          <button type="button" class="btn btn-quiet" id="code-restart">Start again</button>
+        </div>
+        <p class="muted small">Each code works once. If you just used one, wait for the next code.</p>
+      </form>
+      <p class="error" id="signin-error" role="alert" hidden></p>
+    </section>
+
+    <section id="view-app" hidden>
+      <div id="panel"></div>
+    </section>
+  </main>
+</body>
+</html>

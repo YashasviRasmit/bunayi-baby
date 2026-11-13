@@ -1,0 +1,12 @@
+# Store text files with LF line endings everywhere, so Windows and Linux (GitHub's test run) see the same files.
+* text=auto eol=lf
+
+# Photos and fonts are binary: never touch their bytes.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.avif binary
+*.gif binary
+*.ico binary
+*.woff2 binary

@@ -1,0 +1,29 @@
+{
+  "name": "bunayi-baby",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bunayi Baby - handmade crochet store",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server/server.js",
+    "dev": "node --watch server/server.js",
+    "test": "node --test \"test/*.test.js\"",
+    "orders": "node server/tools/orders.js",
+    "admin-setup": "node server/tools/admin-setup.js"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.5"
+  },
+  "devDependencies": {
+    "@fontsource-variable/caveat": "^5.3.0",
+    "@fontsource-variable/dm-sans": "^5.3.0",
+    "@fontsource-variable/fredoka": "^5.3.0",
+    "@fontsource-variable/playfair-display": "^5.3.0",
+    "subset-font": "^2.9.0"
+  }
+}

@@ -1,0 +1,319 @@
+{
+  "store": {
+    "name": "Bunayi Baby",
+    "pricesFinal": false,
+    "maxQtyPerItem": 10,
+    "shipping": {
+      "flatFee": 0,
+      "freeAbove": 0
+    },
+    "deliveryNote": "Every piece is made by hand, so please allow a little time for making before dispatch.",
+    "careNote": "Handle gently. Spot clean with a soft damp cloth and let it air dry.",
+    "contactEmail": "",
+    "social": {
+      "instagram": "https://www.instagram.com/bunayi_baby",
+      "pinterest": "",
+      "whatsapp": ""
+    }
+  },
+  "collections": [
+    {
+      "id": "berry-besties",
+      "title": "Berry Besties",
+      "blurb": "Strawberry and fruit-inspired crochet charms."
+    },
+    {
+      "id": "floral-fantasy",
+      "title": "Floral Fantasy",
+      "blurb": "Sunflowers, daisies and flower keychains."
+    },
+    {
+      "id": "tiny-companions",
+      "title": "Tiny Companions",
+      "blurb": "Turtles, butterflies and adorable characters."
+    },
+    {
+      "id": "mini-moments",
+      "title": "Mini Moments",
+      "blurb": "Unique miniature crochet creations."
+    },
+    {
+      "id": "bouquet-corner",
+      "title": "Bouquet Corner",
+      "blurb": "Crochet flower arrangements and floral gifts."
+    }
+  ],
+  "products": [
+    {
+      "id": "berry-besties",
+      "name": "Berry Besties",
+      "subtitle": "Strawberry Keychain",
+      "price": 199,
+      "collection": "berry-besties",
+      "tags": [
+        "keychains"
+      ],
+      "badge": "New Arrival",
+      "description": "A sweet little strawberry, stitched loop by loop. Clip it to your keys or bag for a tiny pop of berry happiness wherever you go.",
+      "details": [
+        "Handmade crochet strawberry keychain",
+        "Made in small batches, one at a time",
+        "Each piece varies slightly, which is the charm of handmade"
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "sunny-side",
+      "name": "Sunny Side",
+      "subtitle": "Sunflower Keychain",
+      "price": 199,
+      "collection": "floral-fantasy",
+      "tags": [
+        "keychains",
+        "floral"
+      ],
+      "badge": "",
+      "description": "A cheerful crochet sunflower that never wilts. A little sunshine to carry on your keys, even on grey days.",
+      "details": [
+        "Handmade crochet sunflower keychain",
+        "Made in small batches, one at a time",
+        "Each piece varies slightly, which is the charm of handmade"
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "daisy-dreams",
+      "name": "Daisy Dreams",
+      "subtitle": "Crochet Daisy Keychain",
+      "price": 199,
+      "collection": "floral-fantasy",
+      "tags": [
+        "keychains",
+        "floral"
+      ],
+      "badge": "",
+      "description": "Soft petals and a sunny centre. This crochet daisy is a gentle, pretty companion for your keys or your favourite tote.",
+      "details": [
+        "Handmade crochet daisy keychain",
+        "Made in small batches, one at a time",
+        "Each piece varies slightly, which is the charm of handmade"
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "shell-yeah",
+      "name": "Shell Yeah!",
+      "subtitle": "Mini Turtle Keychain",
+      "price": 199,
+      "collection": "tiny-companions",
+      "tags": [
+        "keychains",
+        "characters"
+      ],
+      "badge": "New Arrival",
+      "description": "A tiny turtle friend who is never in a hurry. Slow stitched and ready to tag along on all your adventures.",
+      "details": [
+        "Handmade crochet turtle keychain",
+        "Made in small batches, one at a time",
+        "Each piece varies slightly, which is the charm of handmade"
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "flutter-friends",
+      "name": "Flutter Friends",
+      "subtitle": "Butterfly Keychain",
+      "price": 199,
+      "collection": "tiny-companions",
+      "tags": [
+        "keychains",
+        "characters"
+      ],
+      "badge": "",
+      "description": "A delicate crochet butterfly in soft pastel shades. Pick your favourite colour and let it flutter alongside your keys.",
+      "details": [
+        "Handmade crochet butterfly keychain",
+        "Made in small batches, one at a time",
+        "Each piece varies slightly, which is the charm of handmade"
+      ],
+      "variants": [
+        {
+          "id": "pink",
+          "label": "Pink",
+          "swatch": "#F2B8C6"
+        },
+        {
+          "id": "mint",
+          "label": "Mint",
+          "swatch": "#A9D8B8"
+        },
+        {
+          "id": "lilac",
+          "label": "Lilac",
+          "swatch": "#C9B6E4"
+        },
+        {
+          "id": "sky-blue",
+          "label": "Sky Blue",
+          "swatch": "#A9CDEB"
+        },
+        {
+          "id": "yellow",
+          "label": "Yellow",
+          "swatch": "#F5E08A"
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "citrus-cuties",
+      "name": "Citrus Cuties",
+      "subtitle": "Fruit Slice Keychain",
+      "price": 199,
+      "collection": "berry-besties",
+      "tags": [
+        "keychains"
+      ],
+      "badge": "",
+      "description": "A juicy little citrus slice in yarn. Choose lime, orange or lemon and brighten up a plain set of keys.",
+      "details": [
+        "Handmade crochet fruit slice keychain",
+        "Made in small batches, one at a time",
+        "Each piece varies slightly, which is the charm of handmade"
+      ],
+      "variants": [
+        {
+          "id": "lime",
+          "label": "Lime",
+          "swatch": "#9BCB3C"
+        },
+        {
+          "id": "orange",
+          "label": "Orange",
+          "swatch": "#E8892B"
+        },
+        {
+          "id": "lemon",
+          "label": "Lemon",
+          "swatch": "#F7CF2E"
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "little-blooms",
+      "name": "Little Blooms",
+      "subtitle": "Mini Bouquet Keychain",
+      "price": 199,
+      "collection": "bouquet-corner",
+      "tags": [
+        "keychains",
+        "floral"
+      ],
+      "badge": "New Arrival",
+      "description": "A miniature bouquet of crochet flowers that stays in bloom. A thoughtful little gift for someone who deserves flowers every day.",
+      "details": [
+        "Handmade crochet mini bouquet keychain",
+        "Made in small batches, one at a time",
+        "Each piece varies slightly, which is the charm of handmade"
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "rosy-whispers",
+      "name": "Rosy Whispers",
+      "subtitle": "Crochet Rose Charm",
+      "price": 199,
+      "collection": "bouquet-corner",
+      "tags": [
+        "keychains",
+        "floral"
+      ],
+      "badge": "",
+      "description": "A soft crochet rose with petals shaped by hand. Quietly romantic and lovely to give or to keep.",
+      "details": [
+        "Handmade crochet rose charm",
+        "Made in small batches, one at a time",
+        "Each piece varies slightly, which is the charm of handmade"
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "matchstick-minis",
+      "name": "Matchstick Minis",
+      "subtitle": "Mini Crochet Charm",
+      "price": 199,
+      "collection": "mini-moments",
+      "tags": [],
+      "badge": "",
+      "description": "A playful miniature inspired by a tiny matchstick. Small enough to fit in your palm, with plenty of personality.",
+      "details": [
+        "Handmade mini crochet charm",
+        "Made in small batches, one at a time",
+        "Each piece varies slightly, which is the charm of handmade"
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "choco-pops",
+      "name": "Choco Pops",
+      "subtitle": "Mini Crochet Charm",
+      "price": 199,
+      "collection": "mini-moments",
+      "tags": [],
+      "badge": "",
+      "description": "A sweet little treat made of yarn. All of the cuteness of dessert, stitched into a tiny charm.",
+      "details": [
+        "Handmade mini crochet charm",
+        "Made in small batches, one at a time",
+        "Each piece varies slightly, which is the charm of handmade"
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "pearfect-little-things",
+      "name": "Pearfect Little Things",
+      "subtitle": "Pear-Shaped Crochet Charm",
+      "price": 199,
+      "collection": "berry-besties",
+      "tags": [],
+      "badge": "",
+      "description": "A round little pear with a lot of charm. A pear-fect present for the fruit lover in your life.",
+      "details": [
+        "Handmade pear-shaped crochet charm",
+        "Made in small batches, one at a time",
+        "Each piece varies slightly, which is the charm of handmade"
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "ladybug-love",
+      "name": "Ladybug Love",
+      "subtitle": "Character Keychain",
+      "price": 199,
+      "collection": "tiny-companions",
+      "tags": [
+        "keychains",
+        "characters"
+      ],
+      "badge": "",
+      "description": "A lucky little ladybug to keep close. Bright, friendly and happy to ride along on your keys.",
+      "details": [
+        "Handmade crochet ladybug keychain",
+        "Made in small batches, one at a time",
+        "Each piece varies slightly, which is the charm of handmade"
+      ],
+      "variants": [],
+      "inStock": true
+    }
+  ]
+}

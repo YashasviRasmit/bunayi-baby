@@ -1,0 +1,575 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
+import { config as baseConfig, ROOT, launchProblems } from './lib/config.js';
+import { buildAssets } from './lib/assets.js';
+import { watchPhotos } from './lib/images.js';
+import { createCatalog } from './lib/catalog.js';
+import { openDb } from './lib/db.js';
+import { createRazorpay } from './lib/razorpay.js';
+import { createRateLimiter } from './lib/ratelimit.js';
+import { createGoogleVerifier, createSessions, createCookieJar } from './lib/auth.js';
+import { createPresence } from './lib/presence.js';
+import { createAccountModule } from './routes/account.js';
+import { createAdminModule } from './routes/admin.js';
+import { priceCart, validateDetails, shippingFor, normaliseEmail, cleanText } from '../public/js/shared/rules.js';
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
+  '.woff2': 'font/woff2',
+};
+
+// Pages the single-page app knows how to draw. Anything else is a real 404.
+const APP_ROUTES = [
+  /^\/$/, /^\/shop$/, /^\/product\/[a-z0-9-]{1,60}$/, /^\/wishlist$/, /^\/checkout$/,
+  /^\/order\/[A-Za-z0-9_-]{43}$/, /^\/account$/, /^\/our-story$/, /^\/contact$/,
+  /^\/shipping$/, /^\/returns$/, /^\/faqs$/, /^\/privacy$/, /^\/terms$/,
+  // Category pages - must match CATEGORIES in public/js/lib.js.
+  /^\/keychains$/, /^\/floral-collection$/, /^\/cute-characters$/,
+];
+const PRIVATE_ROUTE = /^\/(order\/|checkout$|account$|wishlist$)/;
+const HERO_SIZES = '(min-width: 900px) 24vw, 46vw'; // must match SIZES.hero in public/js/ui.js
+const SAFE_PATH = /^\/[\w\-./ ()]*$/;
+
+class HttpError extends Error {
+  constructor(status, code, message, extra) {
+    super(message);
+    this.status = status; this.code = code; this.extra = extra;
+  }
+}
+
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const newToken = () => crypto.randomBytes(32).toString('base64url'); // 256-bit, 43 chars
+const REF_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // no 0/O/1/I look-alikes
+const newRef = () => 'BB-' + [...crypto.randomBytes(8)].map((b) => REF_ALPHABET[b % 32]).join('');
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+export function createApp(overrides = {}) {
+  const config = { ...baseConfig, ...overrides.config };
+  const log = overrides.log || console;
+  const catalog = createCatalog({ catalogFile: config.catalogFile, publicDir: config.publicDir, log });
+  const db = openDb(config.dbFile);
+  const razorpay = config.razorpay ? createRazorpay(config.razorpay, overrides.fetch) : null;
+  const hit = createRateLimiter();
+
+  // `styleHash` allows exactly one inline <style> block: our own minified stylesheet.
+  const buildCsp = (styleHash) => [
+    "default-src 'self'",
+    "script-src 'self' https://checkout.razorpay.com https://accounts.google.com/gsi/client",
+    `style-src 'self' https://accounts.google.com/gsi/style${styleHash ? ` 'sha256-${styleHash}'` : ''}`,
+    "font-src 'self'",
+    "img-src 'self' data:",
+    "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://accounts.google.com/gsi/",
+    "frame-src https://api.razorpay.com https://checkout.razorpay.com https://accounts.google.com/gsi/",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    ...(config.isProd ? ['upgrade-insecure-requests'] : []),
+  ].join('; ');
+  let csp = buildCsp('');
+
+  function securityHeaders(res) {
+    res.setHeader('Content-Security-Policy', csp);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), usb=(), bluetooth=()');
+    if (config.isProd) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+
+  // ---------- Compression (Brotli / gzip) ----------
+  const packCache = new Map();
+  const encodingFor = (req) => {
+    const accepted = String(req.headers['accept-encoding'] || '');
+    if (/\bbr\b/.test(accepted)) return 'br';
+    if (/\bgzip\b/.test(accepted)) return 'gzip';
+    return '';
+  };
+  /** Returns the body in the requested encoding, compressing once and remembering the result. */
+  function pack(key, version, getRaw, encoding) {
+    let entry = packCache.get(key);
+    if (!entry || entry.version !== version) {
+      if (packCache.size > 300) packCache.clear();
+      entry = { version, raw: getRaw() };
+      packCache.set(key, entry);
+    }
+    if (encoding === 'br' && !entry.br) entry.br = zlib.brotliCompressSync(entry.raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 10, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: entry.raw.length } });
+    if (encoding === 'gzip' && !entry.gzip) entry.gzip = zlib.gzipSync(entry.raw, { level: 9 });
+    return encoding ? entry[encoding] : entry.raw;
+  }
+
+  function sendPacked(req, res, status, { key, version, getRaw, type, etag, cache, extra = {} }) {
+    const headers = { 'Content-Type': type, ETag: etag, 'Cache-Control': cache, Vary: 'Accept-Encoding', ...extra };
+    if (status === 200 && req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+    const encoding = encodingFor(req);
+    const body = pack(key, version, getRaw, encoding);
+    if (encoding) headers['Content-Encoding'] = encoding;
+    headers['Content-Length'] = body.length;
+    res.writeHead(status, headers);
+    res.end(req.method === 'HEAD' ? undefined : body);
+  }
+
+  function sendJson(res, status, body, headers = {}) {
+    const data = JSON.stringify(body);
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': Buffer.byteLength(data),
+      'Cache-Control': 'no-store',
+      ...headers,
+    });
+    res.end(data);
+  }
+
+  function sendText(res, status, text, headers = {}) {
+    res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(text), ...headers });
+    res.end(text);
+  }
+
+  function clientIp(req) {
+    if (config.trustProxy) {
+      // The right-most entry is the one added by our own proxy; earlier ones can be forged.
+      const xff = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+      if (xff.length) return xff[xff.length - 1];
+    }
+    return req.socket.remoteAddress || 'unknown';
+  }
+
+  function limit(req, bucket, max, windowMs) {
+    const r = hit(`${bucket}:${clientIp(req)}`, max, windowMs);
+    if (!r.ok) throw new HttpError(429, 'RATE_LIMITED', 'Too many requests. Please wait a little and try again.', { retryAfter: r.retryAfter });
+  }
+
+  /** Blocks cross-site form/script posts. Browsers always send Origin on cross-origin POSTs. */
+  function checkOrigin(req) {
+    const origin = req.headers.origin;
+    if (origin === undefined) {
+      const site = req.headers['sec-fetch-site'];
+      if (site && site !== 'same-origin' && site !== 'none') throw new HttpError(403, 'BAD_ORIGIN', 'Request not allowed.');
+      return;
+    }
+    const allowed = new Set();
+    if (config.publicOrigin) allowed.add(config.publicOrigin);
+    if (!config.publicOrigin || !config.isProd) {
+      const host = req.headers.host;
+      if (host) { allowed.add(`http://${host}`); allowed.add(`https://${host}`); }
+    }
+    if (!allowed.has(origin)) throw new HttpError(403, 'BAD_ORIGIN', 'Request not allowed.');
+  }
+
+  function readBody(req, maxBytes) {
+    return new Promise((resolve, reject) => {
+      const declared = Number(req.headers['content-length']);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        req.resume();
+        return reject(new HttpError(413, 'TOO_LARGE', 'Request is too large.'));
+      }
+      let size = 0;
+      let done = false;
+      const chunks = [];
+      req.on('data', (chunk) => {
+        if (done) return;
+        size += chunk.length;
+        if (size > maxBytes) { done = true; chunks.length = 0; reject(new HttpError(413, 'TOO_LARGE', 'Request is too large.')); return; }
+        chunks.push(chunk);
+      });
+      req.on('end', () => { if (!done) { done = true; resolve(Buffer.concat(chunks)); } });
+      req.on('error', () => { if (!done) { done = true; reject(new HttpError(400, 'BAD_REQUEST', 'Could not read the request.')); } });
+    });
+  }
+
+  async function readJson(req, maxBytes = 16 * 1024) {
+    const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (type !== 'application/json') throw new HttpError(415, 'UNSUPPORTED', 'Send JSON.');
+    const raw = await readBody(req, maxBytes);
+    let body;
+    try { body = JSON.parse(raw.toString('utf8')); } catch { throw new HttpError(400, 'BAD_JSON', 'The request was not valid JSON.'); }
+    if (!isObject(body)) throw new HttpError(400, 'BAD_JSON', 'The request was not valid.');
+    return body;
+  }
+
+  function checkoutInfo() {
+    const cat = catalog.get();
+    if (!cat.store.pricesFinal) return { mode: 'disabled', reason: 'PRICES_NOT_FINAL' };
+    if (razorpay) return { mode: 'razorpay', keyId: razorpay.keyId };
+    if (config.allowOrderRequests) return { mode: 'request' };
+    return { mode: 'disabled', reason: 'NO_GATEWAY' };
+  }
+
+  const maskEmail = (e) => e.replace(/^(.).*(@.*)$/, '$1•••$2');
+  const publicLines = (o) => JSON.parse(o.items_json).map((l) => ({
+    name: l.name, subtitle: l.subtitle, variantLabel: l.variantLabel, qty: l.qty, unitPrice: l.unitPrice, lineTotal: l.lineTotal,
+  }));
+
+  // ---------- API handlers ----------
+
+  async function createOrder(req, res) {
+    limit(req, 'order', 12, 10 * 60_000);
+    checkOrigin(req);
+    const co = checkoutInfo();
+    if (co.mode === 'disabled') throw new HttpError(503, 'CHECKOUT_DISABLED', 'Online ordering is not open yet.');
+
+    const body = await readJson(req);
+    const idemKey = body.idempotencyKey;
+    if (typeof idemKey !== 'string' || !/^[A-Za-z0-9-]{16,64}$/.test(idemKey)) throw new HttpError(400, 'BAD_REQUEST', 'The request was not valid.');
+
+    const cat = catalog.get();
+    const priced = priceCart(body.items, cat.productsById, cat.store.maxQtyPerItem);
+    if (!priced.ok) throw new HttpError(422, 'CART_INVALID', priced.error);
+    const details = validateDetails(body.details);
+    if (!details.ok) throw new HttpError(422, 'VALIDATION', 'Please check the highlighted fields.', { fields: details.errors });
+
+    // Totals are computed here, from the server's own catalogue. The browser's numbers are
+    // only used to notice that the customer was shown an out-of-date price.
+    const shipping = shippingFor(priced.subtotal, cat.store.shipping);
+    const total = priced.subtotal + shipping;
+    if (body.expectedTotal !== total) throw new HttpError(409, 'PRICE_CHANGED', 'Prices were updated. Please review your bag and try again.');
+
+    const payloadHash = sha256(JSON.stringify([priced.lines.map((l) => [l.key, l.qty, l.unitPrice]), details.values, total]));
+    const token = newToken();
+    let order = db.byIdem(idemKey);
+    if (order) {
+      // Same submission retried (e.g. flaky network): reuse the order instead of duplicating it.
+      if (order.payload_hash !== payloadHash) throw new HttpError(409, 'IDEMPOTENCY_MISMATCH', 'Your bag changed. Please try again.');
+      db.setToken(order.id, sha256(token));
+    } else {
+      const row = {
+        tokenHash: sha256(token), idemKey, payloadHash,
+        mode: co.mode, status: co.mode === 'razorpay' ? 'pending_payment' : 'requested',
+        lines: priced.lines, subtotal: priced.subtotal, shipping, total, details: details.values,
+        customerId: accounts.customerIdFor(req),
+      };
+      for (let attempt = 0; ; attempt += 1) {
+        try { order = db.insertOrder({ ...row, ref: newRef() }); break; } catch (err) {
+          const again = db.byIdem(idemKey); // lost a race with an identical request
+          if (again) { order = again; db.setToken(order.id, sha256(token)); break; }
+          if (attempt >= 3) throw err;
+        }
+      }
+    }
+
+    const out = { ref: order.ref, token, status: order.status, mode: order.mode };
+    if (order.mode === 'razorpay' && order.status === 'pending_payment') {
+      if (!razorpay) throw new HttpError(503, 'CHECKOUT_DISABLED', 'Online payment is not available right now.');
+      let rzpId = order.razorpay_order_id;
+      if (!rzpId) {
+        try {
+          rzpId = await razorpay.createOrder({ amountPaise: order.total * 100, receipt: order.ref });
+        } catch (err) {
+          log.error(`[razorpay] ${err.message}`);
+          throw new HttpError(502, 'GATEWAY_ERROR', 'We could not reach the payment service. Nothing was charged - please try again.');
+        }
+        db.setRazorpayOrder(order.id, rzpId);
+      }
+      out.razorpay = { keyId: razorpay.keyId, orderId: rzpId, amount: order.total * 100, currency: 'INR' };
+    }
+    sendJson(res, 201, out);
+  }
+
+  async function verifyPayment(req, res) {
+    limit(req, 'verify', 20, 10 * 60_000);
+    checkOrigin(req);
+    if (!razorpay) throw new HttpError(503, 'CHECKOUT_DISABLED', 'Online payment is not available.');
+    const b = await readJson(req, 4096);
+    const ok = typeof b.token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(b.token)
+      && typeof b.razorpay_order_id === 'string' && /^order_[A-Za-z0-9]{6,40}$/.test(b.razorpay_order_id)
+      && typeof b.razorpay_payment_id === 'string' && /^pay_[A-Za-z0-9]{6,40}$/.test(b.razorpay_payment_id)
+      && typeof b.razorpay_signature === 'string';
+    if (!ok) throw new HttpError(400, 'BAD_REQUEST', 'The request was not valid.');
+    const order = db.byTokenHash(sha256(b.token));
+    if (!order || order.mode !== 'razorpay' || !order.razorpay_order_id || order.razorpay_order_id !== b.razorpay_order_id) {
+      throw new HttpError(400, 'PAYMENT_NOT_VERIFIED', 'We could not verify this payment.');
+    }
+    // Signed with the order id WE stored, so a signature for a different (cheaper) order cannot be replayed.
+    if (!razorpay.verifyPayment(order.razorpay_order_id, b.razorpay_payment_id, b.razorpay_signature)) {
+      log.warn(`[payments] bad signature for ${order.ref}`);
+      throw new HttpError(400, 'PAYMENT_NOT_VERIFIED', 'We could not verify this payment.');
+    }
+    if (db.markPaid(order.id, b.razorpay_payment_id)) log.info(`[orders] ${order.ref} paid`);
+    sendJson(res, 200, { ok: true, status: db.byRef(order.ref).status });
+  }
+
+  async function razorpayWebhook(req, res) {
+    limit(req, 'webhook', 300, 60_000);
+    if (!razorpay || !razorpay.hasWebhookSecret) throw new HttpError(503, 'WEBHOOK_DISABLED', 'Webhook is not configured.');
+    const raw = await readBody(req, 256 * 1024);
+    if (!razorpay.verifyWebhook(raw, String(req.headers['x-razorpay-signature'] || ''))) throw new HttpError(400, 'BAD_SIGNATURE', 'Invalid signature.');
+    let event;
+    try { event = JSON.parse(raw.toString('utf8')); } catch { throw new HttpError(400, 'BAD_JSON', 'Invalid JSON.'); }
+    if (event?.event === 'payment.captured' || event?.event === 'order.paid') {
+      const p = event.payload?.payment?.entity;
+      const order = p && typeof p.order_id === 'string' ? db.byRazorpayOrder(p.order_id) : null;
+      if (order && p.status === 'captured' && p.currency === 'INR' && p.amount === order.total * 100 && typeof p.id === 'string') {
+        if (db.markPaid(order.id, p.id)) log.info(`[orders] ${order.ref} paid (webhook)`);
+      } else if (order) {
+        log.warn(`[webhook] payment did not match order ${order.ref}`);
+      }
+    }
+    sendJson(res, 200, { ok: true });
+  }
+
+  function getOrder(req, res, token) {
+    limit(req, 'order-view', 60, 60_000);
+    const o = db.byTokenHash(sha256(token));
+    if (!o) throw new HttpError(404, 'NOT_FOUND', 'Order not found.');
+    sendJson(res, 200, {
+      ref: o.ref, status: o.status, mode: o.mode, createdAt: o.created_at,
+      items: publicLines(o), subtotal: o.subtotal, shipping: o.shipping, total: o.total,
+      firstName: o.name.split(' ')[0], email: maskEmail(o.email),
+      shipTo: { city: o.city, state: o.state, pincode: o.pincode },
+    });
+  }
+
+  async function lookupOrder(req, res) {
+    limit(req, 'lookup', 8, 15 * 60_000);
+    checkOrigin(req);
+    const b = await readJson(req, 2048);
+    const ref = cleanText(b.ref).toUpperCase();
+    const email = normaliseEmail(b.email);
+    const o = /^BB-[2-9A-HJ-NP-Z]{8}$/.test(ref) && email ? db.byRef(ref) : null;
+    // Same answer whether the order number or the email is wrong.
+    if (!o || o.email !== email) throw new HttpError(404, 'NOT_FOUND', 'We could not find an order with those details.');
+    sendJson(res, 200, { ref: o.ref, status: o.status, mode: o.mode, createdAt: o.created_at, total: o.total, items: publicLines(o).map((l) => ({ name: l.name, variantLabel: l.variantLabel, qty: l.qty })) });
+  }
+
+  async function subscribe(req, res) {
+    limit(req, 'newsletter', 5, 60 * 60_000);
+    checkOrigin(req);
+    const b = await readJson(req, 2048);
+    const email = normaliseEmail(b.email);
+    if (!email) throw new HttpError(422, 'VALIDATION', 'Please enter a valid email address.');
+    db.addSubscriber(email); // already-subscribed emails get the same reply (no way to probe the list)
+    sendJson(res, 200, { ok: true });
+  }
+
+  async function api(req, res, pathname) {
+    limit(req, 'api', 240, 60_000);
+    const route = `${req.method} ${pathname}`;
+    if (route === 'GET /api/catalog') {
+      const data = JSON.stringify(catalog.toPublic(checkoutInfo()));
+      const version = sha256(data);
+      return sendPacked(req, res, 200, { key: 'api:catalog', version, getRaw: () => Buffer.from(data), type: 'application/json; charset=utf-8', etag: `"${version.slice(0, 20)}"`, cache: 'no-cache' });
+    }
+    if (route === 'POST /api/orders') return createOrder(req, res);
+    if (route === 'POST /api/orders/lookup') return lookupOrder(req, res);
+    if (route === 'POST /api/payments/razorpay/verify') return verifyPayment(req, res);
+    if (route === 'POST /api/webhooks/razorpay') return razorpayWebhook(req, res);
+    if (route === 'POST /api/newsletter') return subscribe(req, res);
+    const m = /^\/api\/orders\/([A-Za-z0-9_-]{43})$/.exec(pathname);
+    if (m && req.method === 'GET') return getOrder(req, res, m[1]);
+    if (pathname.startsWith('/api/admin/')) {
+      // Defence in depth for every admin endpoint (the admin module also checks the session):
+      // never answer a request that a browser says came from another site.
+      const site = req.headers['sec-fetch-site'];
+      if (site && site !== 'same-origin' && site !== 'none') throw new HttpError(403, 'BAD_ORIGIN', 'Request not allowed.');
+      if (req.method !== 'GET' && req.method !== 'HEAD') checkOrigin(req);
+      res.setHeader('X-Robots-Tag', 'noindex');
+      if (await admin.handleApi(req, res, pathname)) return;
+    } else if (pathname.startsWith('/api/account/')) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') checkOrigin(req);
+      if (await accounts.handleApi(req, res, pathname)) return;
+    }
+    throw new HttpError(404, 'NOT_FOUND', 'Not found.');
+  }
+
+  // ---------- Static files + app shell ----------
+
+  const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.svg', '.txt']);
+  const FOREVER = 'public, max-age=31536000, immutable';
+  let assets = null; // { js, css, cssText } once the minified bundles are built
+
+  function cacheFor(pathname, ext, versioned) {
+    if (pathname.startsWith('/dist/')) return FOREVER; // content-hashed names
+    if (versioned && (pathname.startsWith('/images/') || pathname.startsWith('/fonts/'))) return FOREVER; // ?v= changes with the file
+    if (ext === '.html' || ext === '.js' || ext === '.css') return 'no-cache';
+    return 'public, max-age=86400';
+  }
+
+  function sendFile(req, res, file, stat, status, pathname, versioned) {
+    const ext = path.extname(file).toLowerCase();
+    const etag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+    const cache = cacheFor(pathname, ext, versioned);
+    if (COMPRESSIBLE.has(ext) && stat.size < 2 * 1024 * 1024) {
+      return sendPacked(req, res, status, { key: file, version: etag, getRaw: () => fs.readFileSync(file), type: MIME[ext], etag, cache });
+    }
+    const headers = { 'Content-Type': MIME[ext], ETag: etag, 'Cache-Control': cache };
+    if (status === 200 && req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+    headers['Content-Length'] = stat.size;
+    res.writeHead(status, headers);
+    if (req.method === 'HEAD') return res.end();
+    const stream = fs.createReadStream(file);
+    stream.on('error', () => res.destroy());
+    stream.pipe(res);
+  }
+
+  /**
+   * The app page: points at the minified bundles (when built) and embeds the catalogue as
+   * inert JSON so the first screen can draw without waiting for another request.
+   */
+  const LT = `${String.fromCharCode(92)}u003c`; // "<" as a JSON escape, so the data can never close its <script> tag
+  const pages = new Map();
+  const attr = (s) => String(s).replace(/[&<>"']/g, '');
+
+  /** <link rel=preload> for the home page's main photo, so it downloads alongside the script. */
+  function heroPreload(pub) {
+    const hero = pub.products.find((p) => p.id === pub.heroIds[0]);
+    const large = hero?.images[0];
+    if (!large) return '';
+    const small = hero.imagesSmall[0];
+    const medium = hero.imagesMedium[0];
+    // Phones and tablets (under 900px) do not show the collage, so they skip this download (see .collage in styles.css).
+    const media = 'media="(min-width: 900px)"';
+    if (small === large) return `<link rel="preload" as="image" href="${attr(large)}" ${media} fetchpriority="high">`;
+    const srcset = `${small} 480w, ${medium !== large ? `${medium} 800w, ` : ''}${large} 1200w`;
+    return `<link rel="preload" as="image" href="${attr(large)}" imagesrcset="${attr(srcset)}" imagesizes="${HERO_SIZES}" ${media} fetchpriority="high">`;
+  }
+
+  function indexPage(indexFile, stat, isHome) {
+    const pub = catalog.toPublic(checkoutInfo());
+    const data = JSON.stringify(pub).replace(/</g, LT);
+    const key = `${stat.mtimeMs}|${assets ? assets.js + assets.css : ''}|${sha256(data)}`;
+    const slot = isHome ? 'home' : 'other';
+    let page = pages.get(slot);
+    if (!page || page.key !== key) {
+      let source = fs.readFileSync(indexFile, 'utf8');
+      if (assets) {
+        source = source.replace('/js/app.js', () => assets.js);
+        // Inline the stylesheet (allowed by its hash in the CSP): saves a render-blocking request.
+        source = assets.cssText
+          ? source.replace('<link rel="stylesheet" href="/css/styles.css">', () => `<style>${assets.cssText}</style>`)
+          : source.replace('/css/styles.css', () => assets.css);
+      }
+      const boot = `${isHome ? heroPreload(pub) : ''}<script type="application/json" id="boot-data">${data}</script>`;
+      const html = Buffer.from(source.replace('<!--BOOT-->', () => boot));
+      page = { key, html, etag: `"${sha256(html).slice(0, 20)}"` };
+      pages.set(slot, page);
+    }
+    return { ...page, slot };
+  }
+
+  async function serveStatic(req, res, rawPath, versioned) {
+    let pathname;
+    try { pathname = decodeURIComponent(rawPath); } catch { return sendText(res, 400, 'Bad request'); }
+    const indexFile = path.join(config.publicDir, 'index.html');
+
+    // Reject anything that is not a plain path: no "..", dotfiles, backslashes, colons, null bytes.
+    const plain = SAFE_PATH.test(pathname) && !pathname.split('/').some((seg) => seg.startsWith('.') || seg.endsWith('.') || seg.endsWith(' '));
+    const ext = plain ? path.extname(pathname).toLowerCase() : '';
+
+    if (plain && ext && MIME[ext] && pathname !== '/index.html') {
+      const file = path.join(config.publicDir, pathname);
+      if (file.startsWith(config.publicDir + path.sep)) {
+        const stat = await fs.promises.stat(file).catch(() => null);
+        if (stat && stat.isFile()) return sendFile(req, res, file, stat, 200, pathname, versioned);
+      }
+      return sendText(res, 404, 'Not found');
+    }
+
+    const known = plain && (APP_ROUTES.some((re) => re.test(pathname)) || accounts.appRoutes.some((re) => re.test(pathname)));
+    const stat = await fs.promises.stat(indexFile);
+    const extra = !known || PRIVATE_ROUTE.test(pathname) ? { 'X-Robots-Tag': 'noindex' } : {};
+    const p = indexPage(indexFile, stat, pathname === '/');
+    return sendPacked(req, res, known ? 200 : 404, { key: `page:${p.slot}`, version: p.etag, getRaw: () => p.html, type: MIME['.html'], etag: p.etag, cache: 'no-cache', extra });
+  }
+
+  async function handle(req, res) {
+    securityHeaders(res);
+    const rawUrl = req.url || '/';
+    if (!rawUrl.startsWith('/') || rawUrl.length > 2048) return sendText(res, 400, 'Bad request');
+    const pathname = rawUrl.split(/[?#]/, 1)[0];
+    try {
+      if (pathname.startsWith('/api/')) return await api(req, res, pathname);
+      if (pathname === '/healthz') return sendText(res, 200, 'ok', { 'Cache-Control': 'no-store' });
+      if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'Method not allowed', { Allow: 'GET, HEAD' });
+      if ((pathname === '/admin' || pathname.startsWith('/admin/')) && await admin.handlePage(req, res, pathname)) return;
+      return await serveStatic(req, res, pathname, /\?v=[a-z0-9]{1,16}$/.test(rawUrl));
+    } catch (err) {
+      if (res.headersSent) return res.destroy();
+      if (err instanceof HttpError) {
+        const headers = { Connection: err.status === 413 ? 'close' : 'keep-alive' };
+        if (err.extra?.retryAfter) headers['Retry-After'] = String(err.extra.retryAfter);
+        return sendJson(res, err.status, { error: { code: err.code, message: err.message, fields: err.extra?.fields } }, headers);
+      }
+      // Never leak internals to the browser.
+      log.error('[server] unexpected error:', err);
+      return sendJson(res, 500, { error: { code: 'SERVER_ERROR', message: 'Something went wrong on our side. Please try again.' } });
+    }
+  }
+
+  // ---------- Customer accounts + admin modules (see server/routes/*.js) ----------
+  const sessions = createSessions(db.raw);
+  const moduleCtx = Object.freeze({
+    config, db, catalog, log, sessions,
+    cookies: createCookieJar({ isProd: config.isProd }),
+    presence: createPresence(), // live visitors (memory only), see server/lib/presence.js
+    verifyGoogle: createGoogleVerifier({ clientId: config.googleClientId, fetchImpl: overrides.fetch }),
+    HttpError, readJson, readBody, sendJson, sendText, sendPacked, limit, checkOrigin, clientIp,
+    rules: { priceCart, validateDetails, shippingFor, normaliseEmail, cleanText },
+    rootDir: ROOT,
+    photosDir: overrides.photosDir || path.join(ROOT, 'photos'),
+    securityHeaders,
+  });
+  const accounts = createAccountModule(moduleCtx);
+  const admin = createAdminModule(moduleCtx);
+
+  const server = http.createServer(handle);
+  server.requestTimeout = 30_000;
+  server.headersTimeout = 15_000;
+  server.keepAliveTimeout = 5_000;
+  server.maxHeadersCount = 60;
+  server.on('close', () => { try { db.close(); } catch { /* already closed */ } });
+  /** Switches the site to the minified bundles produced by buildAssets(). */
+  function setAssets(built) {
+    assets = built;
+    if (!built) { csp = buildCsp(''); return; }
+    try {
+      const cssText = fs.readFileSync(path.join(config.publicDir, built.css), 'utf8');
+      if (!/<\/style/i.test(cssText)) {
+        assets = { ...built, cssText };
+        csp = buildCsp(crypto.createHash('sha256').update(cssText).digest('base64'));
+      }
+    } catch { /* keep the linked stylesheet */ }
+  }
+  return { server, config, db, checkoutInfo, setAssets };
+}
+
+// Start only when run directly (node server/server.js), not when imported by tests.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // Refuse to go online with settings that would weaken sign-in security (see launchProblems).
+  const problems = launchProblems(baseConfig);
+  if (problems.length) {
+    console.error('The site was NOT started, because its settings in .env are not safe:');
+    for (const p of problems) console.error(`  - ${p}`);
+    process.exit(1);
+  }
+  const { server, config, checkoutInfo, setAssets } = createApp();
+  // Minify + bundle the JS and CSS, and convert any new photos to WebP, before opening the doors.
+  setAssets(await buildAssets({ publicDir: config.publicDir }));
+  await watchPhotos({ root: ROOT, publicDir: config.publicDir });
+  if (config.isProd && !config.publicOrigin) console.warn('[config] PUBLIC_ORIGIN is not set - set it to your live https:// address.');
+  if (config.razorpay && !config.razorpay.webhookSecret) console.warn('[config] RAZORPAY_WEBHOOK_SECRET is not set - payments confirm only via the browser, webhooks are off.');
+  if (config.razorpay && config.isProd && !config.razorpay.live) console.warn('[config] Running in production with Razorpay TEST keys.');
+  server.listen(config.port, config.host, () => {
+    const co = checkoutInfo();
+    console.log(`Bunayi Baby is running at http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${server.address().port}`);
+    console.log(`Checkout: ${co.mode}${co.reason ? ` (${co.reason})` : ''}`);
+  });
+  const stop = () => server.close(() => process.exit(0));
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}

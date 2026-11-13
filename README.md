@@ -1,0 +1,224 @@
+# Bunayi Baby
+
+Handmade crochet store: storefront, bag, wishlist, search, checkout and a small secure order server.
+
+## Run it
+
+```bash
+npm start
+```
+
+Then open http://localhost:3000. Requires Node.js 22.13 or newer.
+
+**Where the project lives:** on this computer it is in `D:\Bunayi Baby`. Keep it out of OneDrive, Google
+Drive and similar syncing folders (on this computer that includes Documents and Desktop). The folder
+holds the customer database and the secret settings, and a syncing program would copy them to the
+cloud and can damage the database while the site is running. Nothing backs this folder up
+automatically, so now and then stop the site and copy the whole folder to a USB drive or another
+safe place.
+
+On a new computer or on your hosting service, run this once first (it installs the photo
+converter and the minifier):
+
+```bash
+npm install
+```
+
+```bash
+npm test
+```
+
+runs the automated security, order and photo-conversion tests.
+
+## 1. Add your product photos
+
+Save your **original** photos into the `photos/` folder, named after the product (table below).
+That is all - while the site is running it notices new or replaced photos within a couple of
+seconds and automatically:
+
+- converts them to **WebP**,
+- makes three sizes (1200, 800 and 480 px wide) so phones download a small file,
+- fixes sideways phone photos and removes hidden data such as GPS location.
+
+Your originals stay in `photos/` untouched and are never shown to visitors. If the site was not
+running, the photos are converted the next time it starts.
+
+| Product | First photo | More photos (optional) |
+| --- | --- | --- |
+| Berry Besties | `berry-besties.jpg` | `berry-besties-2.jpg`, `berry-besties-3.jpg` |
+| Sunny Side | `sunny-side.jpg` | `sunny-side-2.jpg` |
+| Daisy Dreams | `daisy-dreams.jpg` | |
+| Shell Yeah! | `shell-yeah.jpg` | |
+| Flutter Friends | `flutter-friends.jpg` | |
+| Citrus Cuties | `citrus-cuties.jpg` | |
+| Little Blooms | `little-blooms.jpg` | |
+| Rosy Whispers | `rosy-whispers.jpg` | |
+| Matchstick Minis | `matchstick-minis.jpg` | |
+| Choco Pops | `choco-pops.jpg` | |
+| Pearfect Little Things | `pearfect-little-things.jpg` | |
+| Ladybug Love | `ladybug-love.jpg` | |
+
+- JPG, PNG, WebP, AVIF, TIFF and GIF originals all work. Capital letters and spaces in the file
+  name are fine (`Berry Besties.JPG` works).
+- **iPhone HEIC photos are not supported** - export or share them as JPG first.
+- The second photo (`-2`) is shown when a customer hovers over the product card.
+- Extra lifestyle / packaging / behind-the-scenes photos for the Instagram section go in
+  `photos/gallery/` (any file names).
+- The easiest way to remove or reorder photos is the Photos section of the admin page (`/admin`),
+  which also deletes the converted WebP files. By hand: delete the photo from `photos/` **and** the
+  files with the same name in `public/images/products/` (and its `md` and `sm` folders).
+
+## The shop's pages
+
+The home page opens with a short welcome, then 8 products straight away (new arrivals first), then
+collections, "Why Bunayi Baby?", reviews, Instagram, and Our Story at the end. Keychains, Floral
+Collection and Cute Characters each have their own page (`/keychains`, `/floral-collection`,
+`/cute-characters`), linked from the menu; which products appear there is set by each product's
+"tags" in `data/catalog.json` (or the Products tab of /admin).
+
+## 2. Set your real prices and details
+
+Everything editable lives in `data/catalog.json`:
+
+- `price` for each product (whole rupees). **All prices are currently the placeholder 199.**
+- `shipping.flatFee` and `shipping.freeAbove` (0 = no free-shipping threshold).
+- `social.instagram`, `social.pinterest` (full https links), `social.whatsapp` (digits with country code, e.g. `919876543210`), `contactEmail`.
+- `badge`: `""`, `"New Arrival"` or `"Bestseller"`. `inStock`: `true` / `false`.
+- `variants` (colour options) - see Flutter Friends and Citrus Cuties for examples.
+
+When prices are real, change `"pricesFinal": false` to `true`. Until then the site runs in
+**preview mode** and the server refuses every order, so nobody can ever buy at a placeholder price.
+If you make a typo in the file, the server keeps using the last good version and prints the problem.
+
+## 3. Take orders
+
+Copy `.env.example` to `.env`, then choose one:
+
+- **Razorpay (online payment):** fill in `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and
+  `RAZORPAY_WEBHOOK_SECRET`. Start with `rzp_test_...` keys.
+- **Order requests (no online payment):** set `ALLOW_ORDER_REQUESTS=true`. Customers send a
+  request, the site clearly says no payment was taken, and you contact them to arrange payment.
+
+See orders:
+
+```bash
+npm run orders
+```
+
+`npm run orders show BB-XXXXXXXX` shows one order in full, `npm run orders set BB-XXXXXXXX shipped`
+updates its status (customers see it on the Track an Order page), `npm run orders subscribers`
+lists newsletter sign-ups.
+
+## 4. Customer sign-in and the admin page
+
+Both use "Sign in with Google" and stay switched off until these settings are in `.env`.
+
+1. **Google client ID.** In Google Cloud Console: APIs & Services > Credentials > Create credentials >
+   OAuth client ID > "Web application". Under **Authorized JavaScript origins** add
+   `http://localhost:3000` (for testing here) and your live `https://` address. Put the ID in
+   `GOOGLE_CLIENT_ID=` (it ends in `.apps.googleusercontent.com`). This turns on customer sign-in:
+   order history, saved address and a bag/wishlist that follows customers to every device.
+2. **Your admin Gmail.** Set `ADMIN_EMAIL=` to the one Gmail address allowed into `/admin`.
+3. **Authenticator app.** Run the command below, scan the QR code with Google Authenticator (or
+   Microsoft Authenticator, Authy, 1Password), then check it with
+   `npm run admin-setup -- --check 123456` using the 6 digits your phone shows.
+
+   ```bash
+   npm run admin-setup
+   ```
+
+4. Restart the site, open `/admin`, click "Sign in with Google", then type the 6-digit code.
+
+In the admin page you can:
+
+- **Dashboard** (opens first): who is on the shop right now (visitors, how many are signed in, which
+  pages they are looking at, and the names of signed-in customers - refreshed every 15 seconds), plus
+  sales and orders, customers (new accounts, repeat buyers, top customers), best sellers, most
+  wishlisted items, items sitting in bags, and the top states and cities. Pick 7, 30 or 90 days,
+  12 months or all time. Revenue counts paid, confirmed, shipped and delivered orders only.
+- **Orders**, **Products & prices** (a backup is kept in `data/catalog-backups/` on every save),
+  **Photos** and **Newsletter** (download the list).
+- **Activity**: switch between *Admin activity* (your sign-ins and every change made in /admin),
+  *Customer sign-ins* (customers signing in and out) or *Everything*.
+
+You are signed out after 30 minutes without activity (leaving the Dashboard open does not count as
+activity). The live visitor count is kept in memory only, so it starts from zero after a restart.
+**After changing `.env` (or running `npm run admin-setup`), restart the site** - it reads its
+settings only when it starts.
+
+After 5 wrong codes you have to start again with "Sign in with Google". After 10 wrong codes within
+an hour, code entry is paused for an hour for everyone (restarting the site lifts the pause).
+
+If your phone is lost: `npm run admin-setup -- --reset` creates a new secret (scan it again) and
+signs out every admin session. `--reset-google` forgets the Google account remembered at your first
+sign-in, and `--signout-all` signs out every admin session.
+
+## Before going live
+
+- [ ] Real photos added, real prices set, `pricesFinal` is `true`.
+- [ ] Shipping, Returns, Privacy and Terms pages reviewed (they are marked as drafts) - text is in `public/js/views.js`.
+- [ ] Sample reviews on the home page replaced with real ones (`SAMPLE_REVIEWS` in `public/js/views.js`).
+- [ ] Run `npm install` on the host (needed for photo conversion and minifying).
+- [ ] Host on a service that runs Node.js with **HTTPS** and a **persistent disk** for the `data/` folder.
+- [ ] `.env` on the host: `NODE_ENV=production`, `HOST=0.0.0.0`, `PUBLIC_ORIGIN=https://your-domain`, and `TRUST_PROXY=true` if the host puts a proxy in front (most do). For safety the site refuses to start with `HOST=0.0.0.0` unless `NODE_ENV=production` and an `https://` `PUBLIC_ORIGIN` are both set - the message it prints says what to fix.
+- [ ] Razorpay dashboard: turn on **automatic capture** of payments (Account & Settings > Payment capture).
+- [ ] Razorpay: make one full **test-mode payment** on the hosted site and confirm the order shows "Payment received". Add the webhook `https://your-domain/api/webhooks/razorpay` (events `payment.captured`, `order.paid`). Only then switch to live keys.
+- [ ] Google sign-in: add the live `https://` address to the client ID's "Authorized JavaScript origins", then sign in once as a customer and once on `/admin` on the live site.
+- [ ] Back up `data/bunayi.db` regularly. It holds customer names, phones and addresses - keep it private.
+
+## Speed
+
+What is built in:
+
+- JavaScript and CSS are bundled and minified automatically every time the site starts; the CSS
+  is placed inside the page so nothing blocks the first paint.
+- Everything text-based is sent compressed (Brotli / gzip).
+- Photos are WebP in three sizes; the browser picks the smallest that looks sharp. Photos below
+  the first screen load only as the visitor scrolls to them; the hover photo loads only on hover.
+- Fonts are hosted on the site itself and trimmed to the characters the site uses.
+- Photos, fonts and bundles are cached by the browser for a year (their addresses change
+  automatically whenever the file changes, so updates still show immediately).
+- There are no plugins or trackers. The only outside scripts are Razorpay's, loaded only at the
+  moment a customer pays, and Google's sign-in, loaded only when a sign-in button is shown.
+
+Measured with Google Lighthouse (simulated mid-range phone on slow 4G, stand-in photos, site
+running on this computer): performance 95-98, main content visible in 1.8-2.3 seconds on the
+home, shop, product and checkout pages. Real-world speed also depends on your hosting, so
+re-measure the live site at https://pagespeed.web.dev after launch.
+
+## How it is protected
+
+- Prices and totals are always calculated on the server from `data/catalog.json`; anything the browser sends about price is ignored, and a mismatch is rejected.
+- Every input is validated on the server (same rules as the browser, in `public/js/shared/rules.js`), with size limits and rate limits on every endpoint.
+- All page content is HTML-escaped when rendered, and a strict Content-Security-Policy blocks inline and third-party scripts (only Razorpay's checkout and Google's sign-in button are allowed; the site's own stylesheet is allowed by its exact fingerprint).
+- The site will not start in a way that is reachable from the internet unless it is in production mode with an https address, so sign-in cookies are always HTTPS-only when live.
+- Customer and admin sessions are random tokens in HttpOnly cookies; the database stores only their hashes. The admin page needs your Gmail **and** an authenticator code, and logs every sign-in and change.
+- Payments count only after Razorpay's signature is verified on the server (browser callback and webhook); the amount is checked against the order.
+- Order pages use an unguessable 256-bit link, stored only as a hash. Order tracking needs the order number and the matching email, and is rate limited.
+- Database queries are parameterised. Secrets live in `.env`, which is never served and is git-ignored.
+- The file server only serves known file types from `public/` and rejects path tricks.
+
+## Project layout
+
+```
+photos/                  your original photos (drop them here, or upload in /admin)
+data/catalog.json        products, prices, shop settings (edit here or in /admin)
+data/bunayi.db           orders, customers, sessions (private - back it up)
+public/                  everything the browser loads
+  css/styles.css         design system
+  js/app.js              router and interactions
+  js/views.js            pages          js/checkout.js   checkout flow
+  js/account.js          customer sign-in, order history, saved address, bag sync
+  js/ui.js               header, footer, bag drawer, search
+  js/shared/rules.js     validation + pricing rules shared with the server
+  admin/                 the admin page (/admin)
+server/server.js         web server, API, security headers
+server/lib/              settings, database, catalogue, Google sign-in + sessions (auth.js),
+                         Razorpay, rate limiter, photo optimiser, minifier, live visitors (presence.js)
+server/routes/           account.js (customer accounts, live-visitor pings),
+                         admin*.js (admin page; admin-insights.js = dashboard numbers)
+server/tools/            orders.js (order tool), admin-setup.js (authenticator setup)
+test/                    automated tests (*.test.js) and shared helpers
+docs/                    technical report: stack, decisions, roadmap
+.github/                 the project's GitHub page (README.md) and the automatic test run (workflows/)
+```
