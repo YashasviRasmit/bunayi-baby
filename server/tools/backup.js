@@ -17,6 +17,12 @@ import { fileURLToPath } from 'node:url';
 const DB_NAME = /^bunayi-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.db$/;
 const CATALOG_NAME = /^catalog-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.json$/;
 
+/**
+ * Backups hold customer names, phones and addresses: on Linux/macOS make each file readable only by the
+ * account that runs the shop (0600). Windows ignores this (it uses folder permissions instead).
+ */
+const makePrivate = (file) => { try { fs.chmodSync(file, 0o600); } catch { /* not supported here */ } };
+
 /** "2026-11-15_09-30-05" (UTC), sortable and safe in file names on every system. */
 const stampOf = (date) => date.toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-');
 
@@ -36,7 +42,7 @@ function prune(dir, pattern, keep) {
 export function backupShop({ dbFile, catalogFile, toDir, keep = 14, now = new Date() }) {
   if (!Number.isInteger(keep) || keep < 0) throw new Error('--keep must be a whole number (0 = keep every backup).');
   if (!fs.existsSync(dbFile)) throw new Error(`There is no database at ${dbFile} yet (it is created the first time the site starts).`);
-  fs.mkdirSync(toDir, { recursive: true });
+  fs.mkdirSync(toDir, { recursive: true, mode: 0o700 }); // a new folder is private too (Linux/macOS)
   const stamp = stampOf(now);
   const target = path.join(toDir, `bunayi-${stamp}.db`);
   if (fs.existsSync(target)) throw new Error(`A backup named ${path.basename(target)} already exists. Wait a second and try again.`);
@@ -48,6 +54,7 @@ export function backupShop({ dbFile, catalogFile, toDir, keep = 14, now = new Da
   } finally {
     source.close();
   }
+  makePrivate(target);
 
   // Check the copy really is a healthy database before calling it a backup.
   const copy = new DatabaseSync(target, { readOnly: true });
@@ -69,6 +76,7 @@ export function backupShop({ dbFile, catalogFile, toDir, keep = 14, now = new Da
   if (catalogFile && fs.existsSync(catalogFile)) {
     catalogCopy = path.join(toDir, `catalog-${stamp}.json`);
     fs.copyFileSync(catalogFile, catalogCopy);
+    makePrivate(catalogCopy);
   }
 
   const removed = [...prune(toDir, DB_NAME, keep), ...prune(toDir, CATALOG_NAME, keep)];

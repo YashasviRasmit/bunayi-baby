@@ -90,6 +90,18 @@ test('backup: clear messages instead of half-made backups', () => {
   } finally { s.db.close(); cleanup(s.dir); }
 });
 
+test('backup files and a new backup folder are private to the shop account (Linux/macOS)', { skip: process.platform === 'win32' && 'Windows uses folder permissions instead of file modes' }, () => {
+  const s = shopData();
+  try {
+    const toDir = path.join(s.dir, 'new-backups');
+    const r = backupShop({ dbFile: s.dbFile, catalogFile: s.catalogFile, toDir, now: new Date('2026-11-15T11:00:00Z') });
+    const mode = (f) => fs.statSync(f).mode & 0o777;
+    assert.equal(mode(r.file), 0o600, 'database copy: owner read/write only');
+    assert.equal(mode(r.catalogFile), 0o600, 'product list copy: owner read/write only');
+    assert.equal(mode(toDir) & 0o077, 0, 'nobody else can open the new folder');
+  } finally { s.db.close(); cleanup(s.dir); }
+});
+
 test('npm run backup: works end to end on a chosen data folder and explains bad options', () => {
   const s = shopData();
   s.db.close();
