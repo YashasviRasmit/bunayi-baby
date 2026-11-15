@@ -1,4 +1,5 @@
 import http from 'node:http';
+import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -150,7 +151,11 @@ export function createApp(overrides = {}) {
     if (config.trustProxy) {
       // The right-most entry is the one added by our own proxy; earlier ones can be forged.
       const xff = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
-      if (xff.length) return xff[xff.length - 1];
+      // Only a real IP address is accepted: this value becomes part of rate-limit keys (also in
+      // Redis), so arbitrary header text must never get in, e.g. when TRUST_PROXY is on by mistake
+      // with no proxy in front.
+      const last = xff[xff.length - 1];
+      if (last && net.isIP(last)) return last;
     }
     return req.socket.remoteAddress || 'unknown';
   }

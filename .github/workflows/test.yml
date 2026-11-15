@@ -4,6 +4,7 @@
 # secrets are needed: Google sign-in and Razorpay are replaced by fakes inside the tests.
 # A second job runs the whole suite again with a real Redis, so every test server keeps its rate
 # limits in Redis and the Redis-only tests (skipped elsewhere) run too.
+# Actions are pinned to exact commits (not movable tags), so a hijacked tag cannot change what runs.
 name: Tests
 
 on:
@@ -34,10 +35,10 @@ jobs:
 
     steps:
       - name: Check out the code
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Set up Node.js ${{ matrix.node }}
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -79,10 +80,10 @@ jobs:
 
     steps:
       - name: Check out the code
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Set up Node.js 24.x
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24.x'
           cache: npm

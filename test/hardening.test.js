@@ -29,3 +29,22 @@ test('rate limiter: limits per key and never stores more than its cap', () => {
   hit('b:1', 1, 60_000);
   assert.equal(hit('b:1', 1, 60_000).ok, false);
 });
+
+test('behind a proxy, only a real IP address from X-Forwarded-For is used for rate limits', async () => {
+  const { startApp } = await import('./helpers.js');
+  const s = await startApp({ config: { trustProxy: true } });
+  const lookup = (xff) => s.request('POST', '/api/orders/lookup', { body: { ref: 'BB-ABCDEFGH', email: 'nobody@example.com' }, headers: { 'X-Forwarded-For': xff } });
+  try {
+    // A real address: limited per address (8 lookups, then refused).
+    for (let i = 0; i < 8; i += 1) assert.equal((await lookup('203.0.113.7')).status, 404);
+    assert.equal((await lookup('203.0.113.7')).status, 429);
+    assert.equal((await lookup('1.1.1.1, 203.0.113.7')).status, 429, 'the right-most entry counts, earlier ones can be forged');
+    assert.equal((await lookup('2001:db8::1')).status, 404, 'another real address has its own allowance');
+    // Made-up text is ignored: every such request is counted against the connection's own address,
+    // so inventing new values cannot dodge the limit (or stuff arbitrary keys into the limiter).
+    const junk = [];
+    for (let i = 0; i < 10; i += 1) junk.push((await lookup('not-an-ip-' + i + '-' + 'x'.repeat(200))).status);
+    assert.deepEqual(junk.slice(0, 8), Array(8).fill(404));
+    assert.deepEqual(junk.slice(8), [429, 429]);
+  } finally { await s.stop(); }
+});
