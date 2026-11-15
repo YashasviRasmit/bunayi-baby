@@ -166,6 +166,31 @@ more than one copy of the site. Redis 7 or newer is needed; most hosting service
 add-on. If Redis stops answering, nothing breaks: the site carries on counting in memory and
 switches back by itself once Redis is reachable again. Restart the site after changing `REDIS_URL`.
 
+## Back up your shop's data
+
+All orders, customer accounts and newsletter sign-ups live in one file, `data/bunayi.db`, and
+nothing backs it up automatically. Make a backup with:
+
+```bash
+npm run backup
+```
+
+It is safe to run while the site is running. It makes a checked copy of the database and of your
+product list (`catalog.json`) in the `backups` folder inside the data folder, with the date and time
+in the file names, and keeps the newest 14 (older ones are deleted). It also tells you how many
+orders, customer accounts and sign-ups the backup contains.
+
+- **Copy it somewhere else too.** A backup on the same disk does not help if that disk fails. To
+  write straight to a USB drive: `npm run backup -- --to "E:\Bunayi backups"` (use your drive's letter).
+- `--keep 30` keeps 30 backups instead of 14; `--keep 0` never deletes any.
+- **How often:** daily once real orders arrive. Most hosting services can run a command on a
+  schedule ("cron job" or "scheduled job"): have it run `npm run backup` every night.
+- **Keep backups private:** they contain customer names, phones and addresses. They are never
+  uploaded to GitHub.
+- **To restore:** stop the site (Ctrl + C), keep the current `data/bunayi.db` somewhere safe, copy the
+  backup file to `data/bunayi.db`, (if needed, copy the matching `catalog-....json` to
+  `data/catalog.json`), then start the site again.
+
 ## Before going live
 
 - [ ] Real photos added, real prices set, `pricesFinal` is `true`.
@@ -177,7 +202,7 @@ switches back by itself once Redis is reachable again. Restart the site after ch
 - [ ] Razorpay dashboard: turn on **automatic capture** of payments (Account & Settings > Payment capture).
 - [ ] Razorpay: make one full **test-mode payment** on the hosted site and confirm the order shows "Payment received". Add the webhook `https://your-domain/api/webhooks/razorpay` (events `payment.captured`, `order.paid`). Only then switch to live keys.
 - [ ] Google sign-in: add the live `https://` address to the client ID's "Authorized JavaScript origins", then sign in once as a customer and once on `/admin` on the live site.
-- [ ] Back up `data/bunayi.db` regularly. It holds customer names, phones and addresses - keep it private.
+- [ ] Daily backups set up: a scheduled `npm run backup` on the host, plus a regular copy kept off that disk (see "Back up your shop's data"). The database holds customer names, phones and addresses - keep it private.
 
 ## Speed
 
@@ -231,7 +256,7 @@ server/lib/              settings, database, catalogue, Google sign-in + session
                          photo optimiser, minifier, live visitors (presence.js)
 server/routes/           account.js (customer accounts, live-visitor pings),
                          admin*.js (admin page; admin-insights.js = dashboard numbers)
-server/tools/            orders.js (order tool), admin-setup.js (authenticator setup)
+server/tools/            orders.js (order tool), admin-setup.js (authenticator setup), backup.js (backups)
 test/                    automated tests (*.test.js) and shared helpers
 docs/                    technical report: stack, decisions, roadmap
 .github/                 the project's GitHub page (README.md) and the automatic test run (workflows/)

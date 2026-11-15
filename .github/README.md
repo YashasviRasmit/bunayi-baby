@@ -7,7 +7,7 @@
 A full-stack e-commerce site for a small handmade-crochet business, built **without a framework**:
 a vanilla-JavaScript single-page storefront, a hand-written Node.js HTTP server and SQLite.
 It has four runtime dependencies (`esbuild`, `sharp`, `qrcode` and the official Redis client
-`@redis/client`), 63 automated tests, and security and speed designed in from the start.
+`@redis/client`), 67 automated tests, and security and speed designed in from the start.
 
 **Highlights**
 
@@ -161,10 +161,11 @@ Other commands:
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Runs the 63 automated tests (2 of them need a Redis, see below) |
+| `npm test` | Runs the 67 automated tests (2 of them need a Redis, see below) |
 | `npm run dev` | Restarts the server when server files change |
 | `npm run orders` | Lists orders; `orders show BB-XXXXXXXX`, `orders set BB-XXXXXXXX shipped` |
 | `npm run admin-setup` | Creates the authenticator secret and shows a QR code in the terminal |
+| `npm run backup` | Safe snapshot of the database (`VACUUM INTO` from a read-only connection, then `PRAGMA integrity_check`) plus the catalogue, with rotation; `--to <folder>`, `--keep <n>` |
 
 The shop owner's step-by-step guide (photos, prices, payments, admin setup, go-live checklist) is in the
 main [README.md](../README.md).
@@ -177,7 +178,7 @@ main [README.md](../README.md).
 npm test
 ```
 
-63 tests in 7 files, using Node's built-in test runner (`node:test`) and no test framework. Each test
+67 tests in 8 files, using Node's built-in test runner (`node:test`) and no test framework. Each test
 starts a **real HTTP server on a random port** with its own temporary data folder, database and
 photos folder, so tests never touch real data and can run in any order.
 
@@ -197,6 +198,7 @@ TEST_REDIS_URL=redis://localhost:6379 npm test
 | [`admin.test.js`](../test/admin.test.js) | Two-step admin sign-in, TOTP replay and lockout, every data route refusing anonymous access, catalogue editing, photo uploads, CSV formula injection |
 | [`dashboard.test.js`](../test/dashboard.test.js) | Dashboard numbers, live visitors, activity log |
 | [`hardening.test.js`](../test/hardening.test.js) | Start-up safety check, rate-limiter memory cap |
+| [`backup.test.js`](../test/backup.test.js) | Backups made while the database is open, the live file left unchanged, health-checked copies, rotation that never touches other files, clear errors, the command run end to end |
 | [`redis.test.js`](../test/redis.test.js) | Redis rate limiter: the exact transaction sent, fallback to memory when Redis is missing, failing, slow or answering nonsense, a server with unreachable Redis still limiting, every `limit()` call awaited; with a real Redis: key expiry, two servers sharing one limit, limits surviving a restart |
 
 Google sign-in is tested with a **fake Google**: the test helper generates its own RSA key pair, hands
@@ -302,7 +304,7 @@ server/
   tools/             command-line tools (orders, admin setup)
 data/catalog.json    products, prices and shop settings
 photos/              original product photos (kept locally, not in the repository; converted into public/images/)
-test/                63 tests + shared helpers (temporary servers, fake Google, TOTP, Redis prefixes)
+test/                67 tests + shared helpers (temporary servers, fake Google, TOTP, Redis prefixes)
 docs/                technical report: decisions, challenges, roadmap
 ```
 

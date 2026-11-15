@@ -12,7 +12,8 @@
     "dev": "node --watch server/server.js",
     "test": "node --test \"test/*.test.js\"",
     "orders": "node server/tools/orders.js",
-    "admin-setup": "node server/tools/admin-setup.js"
+    "admin-setup": "node server/tools/admin-setup.js",
+    "backup": "node server/tools/backup.js"
   },
   "dependencies": {
     "@redis/client": "6.3.1",

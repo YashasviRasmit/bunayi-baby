@@ -6,7 +6,7 @@ Version numbers come from `package.json` and `package-lock.json`.*
 *Updated 13-14 November 2026: after a security review, the protections table in section 5 now includes
 the start-up safety check, the hourly pause on wrong admin codes, the quieter admin status reply and
 the rate limiter's size cap. Rate limits can also be kept in Redis (optional; see the GitHub README).
-63 automated tests: 61 run on any machine, 2 more need a Redis and run in the automatic GitHub test run.*
+67 automated tests: 65 run on any machine, 2 more need a Redis and run in the automatic GitHub test run.*
 
 ---
 
@@ -72,9 +72,9 @@ the rate limiter's size cap. Rate limits can also be kept in Redis (optional; se
 | Sign-in | Google Identity Services ("Sign in with Google") + own token check (`server/lib/auth.js`) | Google-hosted script | Customer and admin sign-in | Customers already have Google accounts; no passwords to store; only a public client ID is needed |
 | Second factor (admin) | Authenticator codes (TOTP, standard RFC 6238) written in-house (`server/routes/admin-totp.js`) | built on `node:crypto` | 6-digit code from your phone for the admin page | Works with Google Authenticator, Microsoft Authenticator, Authy, 1Password |
 | QR code (setup) | `qrcode` | 1.5.4 | Shows the authenticator QR code in the terminal (`npm run admin-setup`) | Small, single-purpose |
-| Testing | Node's built-in test runner (`node --test`) | built in | 63 automated tests: security, orders, payments, sign-in, admin, photos, Redis rate limits | No test framework to install |
+| Testing | Node's built-in test runner (`node --test`) | built in | 67 automated tests: security, orders, payments, sign-in, admin, photos, Redis rate limits, backups | No test framework to install |
 | Settings | `.env` file read by Node's built-in `process.loadEnvFile` (`server/lib/config.js`) | built in | Keys, admin email, mode switches | No extra package; wrong values stop the server at start instead of failing later |
-| Owner tools | `npm run orders`, `npm run admin-setup` (`server/tools/`) | - | List/show orders, change status, list subscribers; set up the authenticator | Works even without the admin page |
+| Owner tools | `npm run orders`, `npm run admin-setup`, `npm run backup` (`server/tools/`) | - | List/show orders, change status, list subscribers; set up the authenticator; safe, checked database backups | Works even without the admin page |
 
 Only **three** packages are installed for the live site (`esbuild`, `qrcode`, `sharp`). The five
 others are only used when developing.
