@@ -89,6 +89,8 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; accent-color:
 .field { display: grid; gap: 4px; margin: 0 0 14px; }
 .field > span { font-weight: 600; font-size: .9rem; }
 .check { display: inline-flex; align-items: center; gap: 8px; margin: 0 14px 14px 0; cursor: pointer; }
+.check-field { align-self: center; margin-top: 18px; }
+#product-photos { margin-top: 18px; scroll-margin-top: 16px; }
 fieldset.tags { border: 1px solid var(--line); border-radius: 12px; margin: 0 0 14px; padding: 8px 12px 0; }
 legend { font-weight: 600; font-size: .9rem; padding: 0 4px; }
 .grid2, .grid3 { display: grid; gap: 0 16px; }

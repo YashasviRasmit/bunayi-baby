@@ -69,8 +69,10 @@ running, the photos are converted the next time it starts.
   appear on the Custom Orders page (`/custom-orders`), up to 24, in file-name order. Until you add
   some, that page says "coming soon". To remove one, delete it from `photos/custom/` **and** the
   file with the same name in `public/images/custom/`.
-- The easiest way to remove or reorder photos is the Photos section of the admin page (`/admin`),
-  which also deletes the converted WebP files. By hand: delete the photo from `photos/` **and** the
+- The easiest way to add, remove or reorder photos is the admin page (`/admin`): open a product in
+  **Products & prices** and use the **Photos** box under the form (the Photos tab does the same).
+  When you add a new product, the Photos box appears as soon as you click "Add product". Photos
+  are saved the moment you upload them; deleting one there also deletes the converted WebP files. By hand: delete the photo from `photos/` **and** the
   files with the same name in `public/images/products/` (and its `md` and `sm` folders).
 
 ## The shop's pages

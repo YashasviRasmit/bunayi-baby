@@ -255,6 +255,25 @@ test('order emails: one confirmation per paid order, retried when the mail servi
   } finally { await quietShop.stop(); }
 });
 
+test('order requests cannot be used to flood a stranger with emails (3 per address per hour)', async () => {
+  let t = Date.now();
+  const sent = [];
+  const s = await start({ allowOrderRequests: true, mailer: async (m) => { sent.push(m); }, now: () => t });
+  try {
+    const victim = (email) => ({ ...orderFor(['berry-besties']), details: { ...DETAILS, email } });
+    for (let i = 0; i < 5; i += 1) assert.equal((await s.post('/api/orders', victim('victim@example.com'))).status, 201, 'the order itself is still accepted');
+    assert.equal((await s.post('/api/orders', victim('someone.else@example.com'))).status, 201);
+    await s.app.mail.drain();
+    assert.equal(sent.filter((m) => m.to === 'victim@example.com').length, 3);
+    assert.equal(sent.filter((m) => m.to === 'someone.else@example.com').length, 1, 'other customers are not affected');
+    // An hour later the address can receive confirmations again.
+    t += 61 * 60_000;
+    await s.post('/api/orders', victim('victim@example.com'));
+    await s.app.mail.drain();
+    assert.equal(sent.filter((m) => m.to === 'victim@example.com').length, 4);
+  } finally { await s.stop(); }
+});
+
 test('invoice PDF and email text: valid file, safe text, nothing from the customer runs as HTML', () => {
   assert.equal(rupees(125000), 'Rs. 1,25,000');
   assert.equal(pdfSafe('  ₹50 “nice” — café (x) नमस्ते\n'), 'Rs. 50 "nice" - café (x) ??????');
