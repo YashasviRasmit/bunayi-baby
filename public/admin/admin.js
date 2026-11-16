@@ -441,7 +441,7 @@ function parseVariants(text, existing = []) {
   });
 }
 
-function productForm(panel, p) {
+function productForm(panel, p, { scrollToPhotos = false } = {}) {
   const cat = state.catalog;
   const isNew = !p;
   const stockBefore = p && cat.stock && cat.stock[p.id] !== undefined ? cat.stock[p.id] : null;
@@ -487,17 +487,25 @@ function productForm(panel, p) {
         ? await api('POST', '/api/admin/products', { version: cat.version, product })
         : await api('PUT', `/api/admin/products/${encodeURIComponent(v.id)}`, { version: cat.version, product });
       if (stockNow !== stockBefore) state.catalog = await api('PUT', `/api/admin/products/${encodeURIComponent(isNew ? product.id : v.id)}/stock`, { qty: stockNow });
-      flash(isNew ? `"${product.name}" was added. Add its photos in the Photos tab.` : `"${product.name}" was saved. The shop shows the change within a few seconds.`);
+      if (isNew) {
+        // Stay on the new product so its photos can be added straight away.
+        flash(`"${product.name}" was added. Now add its photos below.`);
+        const added = state.catalog.products.find((x) => x.id === product.id);
+        if (added) { productForm(panel, added, { scrollToPhotos: true }); return; }
+      } else flash(`"${product.name}" was saved. The shop shows the change within a few seconds.`);
       productsView(panel);
     } catch (err) { save.disabled = false; onSaveError(err, panel); }
   } },
   h('h2', {}, isNew ? 'Add a product' : `Edit "${v.name}"`),
   isNew ? field('Product code (used in the web address and photo names)', f.id, 'Lowercase letters, numbers and dashes. Cannot be changed later.') : h('p', { class: 'muted small' }, `Product code: ${v.id}`),
   h('div', { class: 'grid2' }, field('Name', f.name), field('Subtitle', f.subtitle)),
-  h('div', { class: 'grid3' }, field('Price (₹, whole rupees)', f.price), field('Collection', f.collection), field('Badge', f.badge)),
+  h('div', { class: 'grid3' },
+    field('Price (₹, whole rupees)', f.price),
+    field('Number in stock', f.stock, stockBefore === null ? 'Empty = made to order (not counted).' : `The shop has ${stockBefore} available now. Empty = stop counting.`),
+    h('label', { class: 'check check-field' }, f.inStock, h('span', {}, 'In stock (untick to hide the Buy buttons)'))),
+  h('p', { class: 'muted small' }, 'With a number in stock, the shop counts down as orders come in, shows "Only 2 left" when few remain and "Sold out" at 0, and never sells the last one twice.'),
+  h('div', { class: 'grid2' }, field('Collection', f.collection), field('Badge', f.badge)),
   h('fieldset', { class: 'tags' }, h('legend', {}, 'Tags'), tagBoxes),
-  h('label', { class: 'check' }, f.inStock, h('span', {}, 'In stock')),
-  field('Number in stock', f.stock, 'Leave empty if you make this to order. With a number, the shop counts down as orders come in, shows "Sold out" at 0, and never sells the last one twice.'),
   field('Description', f.description),
   field('Details (one per line, max 12)', f.details),
   field('Colour options (one per line: name, then optionally a colour like #D96868)', f.variants),
@@ -510,29 +518,39 @@ function productForm(panel, p) {
         productsView(panel);
       } catch (err) { onSaveError(err, panel); }
     } }, 'Delete product')));
-  fill(panel, h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => productsView(panel) }, '‹ Products'), form);
-  (isNew ? f.id : f.name).focus();
+  // Photos are saved straight away (they do not wait for "Save product"), so a new product needs saving first.
+  let photos = null;
+  const photoCard = h('section', { class: 'card', id: 'product-photos', 'aria-labelledby': 'product-photos-title' },
+    h('h2', { id: 'product-photos-title' }, 'Photos'),
+    isNew
+      ? h('p', { class: 'muted' }, 'Click "Add product" first. You can then add photos right here.')
+      : (photos = photoManager(v.id)).el);
+  fill(panel, h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => productsView(panel) }, '‹ Products'), form, photoCard);
+  if (photos) photos.load();
+  if (scrollToPhotos) photoCard.scrollIntoView({ block: 'start' });
+  else (isNew ? f.id : f.name).focus();
 }
 
 // ---------- photos ----------
 
 let photoProduct = '';
 
-async function photosView(panel) {
-  const cat = await loadCatalog(true);
-  if (!cat.products.some((p) => p.id === photoProduct)) photoProduct = cat.products[0]?.id || '';
-  const pick = h('select', { 'aria-label': 'Product' }, cat.products.map((p) => h('option', { value: p.id }, p.name)));
-  pick.value = photoProduct;
-  pick.addEventListener('change', () => { photoProduct = pick.value; drawPhotos(); });
+/**
+ * Upload, reorder and delete the photos of one product. Returns { el, load() }.
+ * Used by the Photos tab and inside the product form.
+ */
+function photoManager(productId) {
   const grid = h('div', { class: 'photos' });
-  const status = h('p', { class: 'muted small', role: 'status' });
-  const file = h('input', { type: 'file', accept: PHOTO_TYPES.join(','), multiple: true, class: 'visually-hidden', id: 'photo-file' });
-  const uploadLabel = h('label', { class: 'btn', for: 'photo-file' }, 'Upload photos');
+  const status = h('p', { class: 'muted small', role: 'status', 'aria-live': 'polite' });
+  const inputId = `photo-file-${productId}`;
+  const file = h('input', { type: 'file', accept: PHOTO_TYPES.join(','), multiple: true, class: 'visually-hidden', id: inputId });
+  const uploadLabel = h('label', { class: 'btn', for: inputId }, '+ Upload photos');
+  const base = `/api/admin/products/${encodeURIComponent(productId)}/photos`;
 
-  async function drawPhotos() {
+  async function load() {
     grid.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
     let photos;
-    try { ({ photos } = await api('GET', `/api/admin/products/${encodeURIComponent(photoProduct)}/photos`)); } catch (err) { grid.replaceChildren(h('p', { class: 'error' }, err.message)); return; }
+    try { ({ photos } = await api('GET', base)); } catch (err) { grid.replaceChildren(h('p', { class: 'error' }, err.message)); return; }
     drawGrid(photos);
   }
 
@@ -543,7 +561,7 @@ async function photosView(panel) {
       const next = [...order];
       const [x] = next.splice(from, 1);
       next.splice(to, 0, x);
-      try { drawGrid((await api('POST', `/api/admin/products/${encodeURIComponent(photoProduct)}/photos/order`, { order: next })).photos); flash('Photo order saved.'); } catch (err) { fail(err); drawPhotos(); }
+      try { drawGrid((await api('POST', `${base}/order`, { order: next })).photos); flash('Photo order saved.'); } catch (err) { fail(err); load(); }
     };
     grid.replaceChildren(...photos.map((p, i) => h('figure', { class: 'photo' },
       p.thumb ? h('img', { src: p.thumb, alt: `Photo ${i + 1}`, loading: 'lazy' }) : h('div', { class: 'photo-missing' }, 'Converting…'),
@@ -555,7 +573,7 @@ async function photosView(panel) {
           i < photos.length - 1 ? h('button', { type: 'button', class: 'btn btn-small btn-quiet', 'aria-label': 'Move later', onclick: () => move(i, i + 1) }, '→') : null,
           h('button', { type: 'button', class: 'btn btn-small btn-danger', onclick: async () => {
             if (!window.confirm(`Delete photo ${i + 1}? The original file is removed from the photos folder too. This cannot be undone.`)) return;
-            try { drawGrid((await api('DELETE', `/api/admin/products/${encodeURIComponent(photoProduct)}/photos/${encodeURIComponent(p.slug)}`)).photos); flash('Photo deleted.'); } catch (err) { fail(err); drawPhotos(); }
+            try { drawGrid((await api('DELETE', `${base}/${encodeURIComponent(p.slug)}`)).photos); flash('Photo deleted.'); } catch (err) { fail(err); load(); }
           } }, 'Delete'))))));
   }
 
@@ -566,17 +584,28 @@ async function photosView(panel) {
       if (!PHOTO_TYPES.includes(f.type)) { fail(`"${f.name}" is not a JPG, PNG, WebP or AVIF photo. (iPhone HEIC photos: export them as JPG first.)`); continue; }
       if (f.size > MAX_PHOTO_BYTES) { fail(`"${f.name}" is larger than 15 MB.`); continue; }
       status.textContent = `Uploading ${n + 1} of ${files.length}: ${f.name}…`;
-      try { drawGrid((await api('POST', `/api/admin/products/${encodeURIComponent(photoProduct)}/photos`, undefined, { raw: f })).photos); } catch (err) { fail(`${f.name}: ${err.message}`); }
+      try { drawGrid((await api('POST', base, undefined, { raw: f })).photos); } catch (err) { fail(`${f.name}: ${err.message}`); }
     }
-    status.textContent = '';
+    status.textContent = files.length ? 'Done. The shop shows new photos within a few seconds.' : '';
   });
 
-  fill(panel, 
-    h('h1', {}, 'Photos'),
-    h('div', { class: 'toolbar' }, pick, uploadLabel, file),
+  const el = h('div', { class: 'photo-manager' },
+    h('div', { class: 'toolbar' }, uploadLabel, file),
     h('p', { class: 'muted small' }, 'JPG, PNG, WebP or AVIF, up to 15 MB each, up to 8 per product. The first photo is the main one; the second shows when a customer hovers over the product.'),
     status, grid);
-  drawPhotos();
+  return { el, load };
+}
+
+async function photosView(panel) {
+  const cat = await loadCatalog(true);
+  if (!cat.products.some((p) => p.id === photoProduct)) photoProduct = cat.products[0]?.id || '';
+  const pick = h('select', { 'aria-label': 'Product' }, cat.products.map((p) => h('option', { value: p.id }, p.name)));
+  pick.value = photoProduct;
+  const holder = h('div', {});
+  const show = () => { const m = photoManager(photoProduct); holder.replaceChildren(m.el); m.load(); };
+  pick.addEventListener('change', () => { photoProduct = pick.value; show(); });
+  fill(panel, h('h1', {}, 'Photos'), h('div', { class: 'toolbar' }, pick), holder);
+  show();
 }
 
 // ---------- newsletter ----------

@@ -120,6 +120,8 @@ export function createMailer(raw, { send = null, from = '', publicOrigin = '', g
     failed: raw.prepare('UPDATE email_outbox SET attempts = attempts + 1, next_at = ?, last_error = ? WHERE id = ?'),
     order: raw.prepare('SELECT * FROM orders WHERE id = ?'),
     forOrder: raw.prepare('SELECT kind, attempts, sent_at, last_error FROM email_outbox WHERE order_id = ? ORDER BY id'),
+    recentTo: raw.prepare(`SELECT COUNT(*) AS n FROM email_outbox e JOIN orders o ON o.id = e.order_id
+      WHERE o.email = ? AND e.kind = ? AND e.created_at > ?`),
   };
   const iso = (ms) => new Date(ms).toISOString();
   const enabled = typeof send === 'function';
@@ -165,6 +167,8 @@ export function createMailer(raw, { send = null, from = '', publicOrigin = '', g
       } catch (err) { log.error(`[email] could not queue ${kind}: ${err.message}`); return false; }
     },
     drain,
+    /** How many emails of this kind were queued for this address in the last `minutes`. */
+    recentTo: (email, kind, minutes) => (enabled ? q.recentTo.get(email, kind, iso(now() - minutes * 60_000)).n : 0),
     forOrder: (orderId) => q.forOrder.all(orderId).map((r) => ({ kind: r.kind, sentAt: r.sent_at || '', attempts: r.attempts, error: r.sent_at ? '' : r.last_error, gaveUp: !r.sent_at && r.attempts >= MAX_ATTEMPTS })),
     /** Retries waiting emails once a minute (the real server only; tests call drain() themselves). */
     start() { if (enabled && !timer) { timer = setInterval(() => { drain(); }, 60_000); timer.unref(); drain(); } },

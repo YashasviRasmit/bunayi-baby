@@ -319,7 +319,13 @@ export function createApp(overrides = {}) {
       }
     }
 
-    if (order.status === 'requested') mail.queue(order.id, 'confirmation'); // once per order, even if retried
+    // An order request is not paid for, so its email address is unproven: anyone could type someone
+    // else's. At most 3 request confirmations go to one address per hour, so the shop cannot be used
+    // to flood a stranger's inbox. (Paid orders always get their confirmation.)
+    if (order.status === 'requested') {
+      if (mail.recentTo(order.email, 'confirmation', 60) < 3) mail.queue(order.id, 'confirmation'); // once per order, even if retried
+      else log.warn(`[email] no confirmation for ${order.ref}: that address already got 3 in the last hour`);
+    }
     const out = { ref: order.ref, token, status: order.status, mode: order.mode };
     if (order.mode === 'razorpay' && order.status === 'pending_payment') {
       if (!razorpay) throw new HttpError(503, 'CHECKOUT_DISABLED', 'Online payment is not available right now.');
