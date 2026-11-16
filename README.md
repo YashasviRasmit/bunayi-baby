@@ -122,6 +122,26 @@ Copy `.env.example` to `.env`, then choose one:
 - **Order requests (no online payment):** set `ALLOW_ORDER_REQUESTS=true`. Customers send a
   request, the site clearly says no payment was taken, and you contact them to arrange payment.
 
+**Payment on/off switch.** `PAYMENTS_ENABLED=off` in `.env` stops new Razorpay payments without
+deleting your keys (for a holiday, or a problem with the payment service). Payments already in
+progress can still finish. While it is off the shop takes order requests if
+`ALLOW_ORDER_REQUESTS=true`, otherwise ordering is closed. Set it back to `on` and restart to reopen.
+
+**Stock counts (never sell the last one twice).** In `/admin` → Products & prices → a product →
+**Number in stock**. Leave it empty for things you make to order. With a number, the shop counts
+down as orders come in, shows "Only 2 left" when few remain and "Sold out" at 0. If two customers
+order the last one at the same moment, exactly one gets it and the other is told it just sold out.
+An online order that is not paid keeps its items for 15 minutes (`STOCK_HOLD_MINUTES`), then they
+go back on sale. Cancelling an order in `/admin` also puts its items back. Counts are per product
+(all colours of a product share one number).
+
+**Order emails and invoices.** Fill in the `SMTP_...` lines in `.env` (the file explains the Gmail
+"app password" steps) and restart. Customers then get a confirmation email when their order is paid
+(or requested), and their invoice as a PDF when you mark the order **Delivered** in `/admin`. If the
+mail service is down, emails wait and are retried by themselves; the order page in `/admin` shows
+what was sent. `EMAILS_ENABLED=off` pauses all emails. The invoice is a simple receipt, not a GST
+tax invoice, and it uses Latin letters only (amounts are written "Rs. 1,250").
+
 See orders:
 
 ```bash

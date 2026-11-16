@@ -287,6 +287,8 @@ async function orderDetail(panel, ref) {
     back,
     h('h1', {}, `Order ${o.ref} `, statusPill(o.status)),
     h('p', { class: 'muted' }, `Placed ${when(o.createdAt)} · ${o.mode === 'razorpay' ? 'Online payment (Razorpay)' : 'Order request (no online payment)'}`),
+    o.emails && o.emails.length ? h('p', { class: 'muted small' }, 'Emails: ', o.emails.map((e) => `${e.kind} ${e.sentAt ? `sent ${when(e.sentAt)}` : e.gaveUp ? `NOT sent (${e.error})` : e.attempts ? `waiting to retry (${e.error})` : 'being sent'}`).join(' · ')) : null,
+    o.oversold ? h('p', { class: 'notice notice-warn' }, 'This customer paid late, after the hold on their items had run out, and an item is no longer in stock. Please contact them: either make another piece or cancel and refund the order.') : null,
     h('div', { class: 'grid2' },
       h('div', { class: 'card' }, h('h2', {}, 'Customer'), dl([['Name', o.contact.name], ['Email', o.contact.email], ['Phone', o.contact.phone]])),
       h('div', { class: 'card' }, h('h2', {}, 'Ship to'), h('address', {}, [o.address.line1, o.address.line2, `${o.address.city}, ${o.address.state} ${o.address.pincode}`].filter(Boolean).map((line) => h('div', {}, line))))),
@@ -322,7 +324,7 @@ async function productsView(panel) {
   const cat = await loadCatalog(true);
   const list = h('div', { class: 'list' }, cat.products.map((p) => h('button', { type: 'button', class: 'list-item', onclick: () => productForm(panel, p) },
     h('div', { class: 'li-main' }, h('strong', {}, p.name), ' ', p.inStock ? null : h('span', { class: 'pill pill-cancelled' }, 'Sold out'), p.badge ? h('span', { class: 'pill' }, p.badge) : null),
-    h('div', { class: 'li-sub' }, `${p.subtitle || ''} · ${inr(p.price)}`),
+    h('div', { class: 'li-sub' }, `${p.subtitle || ''} · ${inr(p.price)}${cat.stock && cat.stock[p.id] !== undefined ? ` · ${cat.stock[p.id]} in stock` : ''}`),
     h('div', { class: 'li-sub muted' }, p.id))));
   fill(panel, 
     h('h1', {}, 'Products & prices'),
@@ -442,6 +444,7 @@ function parseVariants(text, existing = []) {
 function productForm(panel, p) {
   const cat = state.catalog;
   const isNew = !p;
+  const stockBefore = p && cat.stock && cat.stock[p.id] !== undefined ? cat.stock[p.id] : null;
   const v = p || { id: '', name: '', subtitle: '', price: 199, collection: cat.collections[0].id, tags: [], badge: '', description: '', details: [], variants: [], inStock: true };
   const f = {
     id: h('input', { value: v.id, maxlength: '60', pattern: '[a-z0-9]+(-[a-z0-9]+)*', required: true, placeholder: 'e.g. sunny-side' }),
@@ -451,6 +454,7 @@ function productForm(panel, p) {
     collection: h('select', {}, cat.collections.map((c) => h('option', { value: c.id }, c.title))),
     badge: h('select', {}, cat.badges.map((b) => h('option', { value: b }, b || 'No badge'))),
     inStock: h('input', { type: 'checkbox', checked: v.inStock }),
+    stock: h('input', { type: 'number', min: '0', max: '100000', step: '1', placeholder: 'Not counted', value: stockBefore === null ? '' : String(stockBefore) }),
     description: h('textarea', { rows: '4', maxlength: '1200', required: true }),
     details: h('textarea', { rows: '4' }),
     variants: h('textarea', { rows: '3', placeholder: 'Pink #F4D8D5\nYellow #F6E7A9' }),
@@ -473,11 +477,16 @@ function productForm(panel, p) {
       variants: parseVariants(f.variants.value, v.variants),
     };
     if (isNew) product.id = f.id.value.trim();
+    // Empty = not counted (made to order). A number = how many can be ordered right now.
+    const stockText = f.stock.value.trim();
+    const stockNow = stockText === '' ? null : Number(stockText);
+    if (stockNow !== null && (!Number.isInteger(stockNow) || stockNow < 0)) { flash('Number in stock must be a whole number, or left empty.', 'error'); f.stock.focus(); return; }
     save.disabled = true;
     try {
       state.catalog = isNew
         ? await api('POST', '/api/admin/products', { version: cat.version, product })
         : await api('PUT', `/api/admin/products/${encodeURIComponent(v.id)}`, { version: cat.version, product });
+      if (stockNow !== stockBefore) state.catalog = await api('PUT', `/api/admin/products/${encodeURIComponent(isNew ? product.id : v.id)}/stock`, { qty: stockNow });
       flash(isNew ? `"${product.name}" was added. Add its photos in the Photos tab.` : `"${product.name}" was saved. The shop shows the change within a few seconds.`);
       productsView(panel);
     } catch (err) { save.disabled = false; onSaveError(err, panel); }
@@ -488,6 +497,7 @@ function productForm(panel, p) {
   h('div', { class: 'grid3' }, field('Price (₹, whole rupees)', f.price), field('Collection', f.collection), field('Badge', f.badge)),
   h('fieldset', { class: 'tags' }, h('legend', {}, 'Tags'), tagBoxes),
   h('label', { class: 'check' }, f.inStock, h('span', {}, 'In stock')),
+  field('Number in stock', f.stock, 'Leave empty if you make this to order. With a number, the shop counts down as orders come in, shows "Sold out" at 0, and never sells the last one twice.'),
   field('Description', f.description),
   field('Details (one per line, max 12)', f.details),
   field('Colour options (one per line: name, then optionally a colour like #D96868)', f.variants),
@@ -588,7 +598,7 @@ async function newsletterView(panel) {
 
 const EVENT_LABEL = {
   sign_in: 'Signed in', sign_in_failed: 'Sign-in refused', sign_in_locked: 'Sign-in locked (too many tries)', sign_in_paused: 'Sign-in paused for an hour (too many wrong codes)', sign_out: 'Signed out',
-  order_status: 'Order status changed', store_edit: 'Store settings edited', custom_reviews_edit: 'Custom order reviews edited', product_edit: 'Product edited', product_add: 'Product added',
+  order_status: 'Order status changed', store_edit: 'Store settings edited', stock_edit: 'Stock count changed', custom_reviews_edit: 'Custom order reviews edited', product_edit: 'Product edited', product_add: 'Product added',
   product_delete: 'Product deleted', photo_upload: 'Photo uploaded', photo_delete: 'Photo deleted', photo_reorder: 'Photos reordered',
   newsletter_export: 'Newsletter list downloaded',
   customer_sign_in: 'Customer signed in', customer_sign_out: 'Customer signed out', customer_sign_in_failed: 'Customer sign-in refused',

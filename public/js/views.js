@@ -327,6 +327,7 @@ export function productView({ params }) {
           <h1>${p.name}</h1>
           <p class="pdp-sub">${p.subtitle}</p>
           <p class="pdp-price">${money(p.price)}</p>
+          ${p.inStock && Number.isInteger(p.stockLeft) && p.stockLeft <= 3 ? html`<p class="pdp-left">Only ${p.stockLeft} left</p>` : ''}
           <p class="pdp-desc">${p.description}</p>
           <form data-buy novalidate>
             ${p.variants.length ? html`

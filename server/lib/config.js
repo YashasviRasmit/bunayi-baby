@@ -9,6 +9,15 @@ try { process.loadEnvFile(path.join(ROOT, '.env')); } catch { /* no .env file - 
 const env = process.env;
 const bool = (v) => /^(1|true|yes|on)$/i.test(v || '');
 
+/** An on/off setting. Empty = `fallback`; anything that is not clearly on or off stops the start-up. */
+export function readSwitch(name, value, fallback) {
+  const v = String(value ?? '').trim().toLowerCase();
+  if (!v) return fallback;
+  if (/^(1|true|yes|on)$/.test(v)) return true;
+  if (/^(0|false|no|off)$/.test(v)) return false;
+  throw new Error(`${name} must be "on" or "off" (it is "${String(value).slice(0, 20)}").`);
+}
+
 function readOrigin(value) {
   if (!value) return '';
   let url;
@@ -26,6 +35,27 @@ function readRazorpay() {
   if (!keyId || !keySecret) throw new Error('Set BOTH RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET, or neither.');
   if (!/^rzp_(test|live)_[A-Za-z0-9]{6,40}$/.test(keyId)) throw new Error('RAZORPAY_KEY_ID does not look like a Razorpay key (rzp_test_... or rzp_live_...).');
   return { keyId, keySecret, webhookSecret, live: keyId.startsWith('rzp_live_') };
+}
+
+/**
+ * Email settings (all optional). Works with any SMTP service; for Gmail use smtp.gmail.com, port 465
+ * and an "app password" (never the normal Gmail password).
+ */
+function readMail() {
+  const host = (env.SMTP_HOST || '').trim();
+  const user = (env.SMTP_USER || '').trim();
+  const pass = (env.SMTP_PASS || '').replace(/\s+/g, ''); // Gmail shows app passwords with spaces
+  if (!host && !user && !pass) return null;
+  if (!host || !user || !pass) throw new Error('Set SMTP_HOST, SMTP_USER and SMTP_PASS together (or none of them).');
+  if (!/^[a-z0-9.-]{3,253}$/i.test(host)) throw new Error('SMTP_HOST must be a server name, e.g. smtp.gmail.com');
+  const port = Number(env.SMTP_PORT || 465);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('SMTP_PORT must be a port number (465 or 587).');
+  const from = (env.MAIL_FROM || '').trim() || (user.includes('@') ? `Bunayi Baby <${user}>` : '');
+  const address = '[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+';
+  if (!new RegExp(`^(?:[^<>@\\r\\n]{1,60} <${address}>|${address})$`).test(from)) {
+    throw new Error('MAIL_FROM must look like: Bunayi Baby <you@example.com>');
+  }
+  return { host, port, user, pass, from };
 }
 
 function readGoogleClientId() {
@@ -75,6 +105,10 @@ export function launchProblems(cfg) {
 const port = Number(env.PORT || 3000);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT must be a number between 0 and 65535.');
 
+// How long an unpaid online order keeps its items out of stock before they go back on sale.
+const stockHoldMinutes = Number(env.STOCK_HOLD_MINUTES || 15);
+if (!Number.isInteger(stockHoldMinutes) || stockHoldMinutes < 5 || stockHoldMinutes > 1440) throw new Error('STOCK_HOLD_MINUTES must be a whole number from 5 to 1440.');
+
 const dataDir = env.DATA_DIR ? path.resolve(env.DATA_DIR) : path.join(ROOT, 'data');
 
 export const config = Object.freeze({
@@ -87,6 +121,13 @@ export const config = Object.freeze({
   googleClientId: readGoogleClientId(),
   admin: readAdmin(),
   razorpay: readRazorpay(),
+  // PAYMENTS_ENABLED=off: stop starting NEW online payments without removing the Razorpay keys.
+  // Payments already in progress can still be confirmed.
+  paymentsEnabled: readSwitch('PAYMENTS_ENABLED', env.PAYMENTS_ENABLED, true),
+  stockHoldMinutes,
+  mail: readMail(),
+  // EMAILS_ENABLED=off: keep the SMTP settings but send nothing.
+  emailsEnabled: readSwitch('EMAILS_ENABLED', env.EMAILS_ENABLED, true),
   redisUrl: parseRedisUrl(env.REDIS_URL),
   redisPrefix: 'bb:rl:', // every rate-limit key starts with this
   dataDir,

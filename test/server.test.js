@@ -26,8 +26,10 @@ async function start({ pricesFinal = true, razorpay = null, allowOrderRequests =
   const config = {
     dataDir, catalogFile: path.join(dataDir, 'catalog.json'), dbFile: path.join(dataDir, 'test.db'), razorpay, allowOrderRequests,
     publicOrigin: '', isProd: false, trustProxy: false, redisUrl: TEST_REDIS_URL, redisPrefix: testRedisPrefix(),
+    // Never the real shop's settings: no real emails, payments switch on, default stock hold.
+    mail: null, emailsEnabled: true, paymentsEnabled: true, stockHoldMinutes: 15,
   };
-  const app = createApp({ log: quiet, fetch: fetchImpl, config });
+  const app = createApp({ log: quiet, fetch: fetchImpl, config, mailer: null });
   await waitForRedis(app, config);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;

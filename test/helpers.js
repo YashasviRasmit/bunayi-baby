@@ -79,8 +79,10 @@ export function totp(base32Secret, { stepOffset = 0, at = Date.now() } = {}) {
 /**
  * Starts a real server on a random port with its own temporary data + photos folders and the
  * fake Google wired in. Returns helpers for requests with cookies.
+ * `mailer(message)` receives order emails instead of a real mail service (default: emails off);
+ * `now()` replaces the clock used for stock holds and email retries.
  */
-export async function startApp({ pricesFinal = true, allowOrderRequests = true, admin = true, google = true, mutate, config = {}, waitRedis = true } = {}) {
+export async function startApp({ pricesFinal = true, allowOrderRequests = true, admin = true, google = true, mutate, config = {}, waitRedis = true, mailer = null, now } = {}) {
   const { createApp } = await import('../server/server.js');
   const g = fakeGoogle();
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bunayi-test-'));
@@ -95,12 +97,14 @@ export async function startApp({ pricesFinal = true, allowOrderRequests = true, 
   const cfg = {
     dataDir, catalogFile, dbFile: path.join(dataDir, 'test.db'), razorpay: null, allowOrderRequests,
     publicOrigin: '', isProd: false, trustProxy: false,
+    // Never the real shop's settings: no real emails, payments switch on, default stock hold.
+    mail: null, emailsEnabled: true, paymentsEnabled: true, stockHoldMinutes: 15,
     googleClientId: google ? TEST_CLIENT_ID : '',
     admin: admin ? { email: ADMIN_EMAIL, totpSecret: ADMIN_TOTP_SECRET } : { email: '', totpSecret: '' },
     redisUrl: TEST_REDIS_URL, redisPrefix: testRedisPrefix(),
     ...config,
   };
-  const app = createApp({ log: quiet, fetch: g.fetchImpl, photosDir, config: cfg });
+  const app = createApp({ log: quiet, fetch: g.fetchImpl, photosDir, config: cfg, mailer, now });
   if (waitRedis) await waitForRedis(app, cfg);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;

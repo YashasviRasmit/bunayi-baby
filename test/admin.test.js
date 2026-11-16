@@ -27,6 +27,7 @@ const DATA_ROUTES = [
   ['POST', '/api/admin/products'],
   ['PUT', '/api/admin/products/berry-besties'],
   ['DELETE', '/api/admin/products/berry-besties'],
+  ['PUT', '/api/admin/products/berry-besties/stock'],
   ['GET', '/api/admin/products/berry-besties/photos'],
   ['POST', '/api/admin/products/berry-besties/photos'],
   ['POST', '/api/admin/products/berry-besties/photos/order'],
@@ -296,6 +297,66 @@ test('orders: list, search, detail and status changes', async () => {
     // A paid order can never go back to waiting for payment.
     for (const st of ORDER_STATUSES) assert.ok(!TRANSITIONS[st].includes('pending_payment') && !TRANSITIONS[st].includes('requested'));
     assert.ok(!TRANSITIONS.paid.includes('paid'));
+  } finally { await s.stop(); }
+});
+
+test('stock counts and order emails from the admin page', async () => {
+  const sent = [];
+  const s = await startApp({ mailer: async (m) => { sent.push(m); } });
+  try {
+    const cookie = await signIn(s);
+    const { stock, mail } = s.app;
+    const put = (id, qty) => s.request('PUT', `/api/admin/products/${id}/stock`, { body: { qty }, cookie });
+
+    // Setting, reading and removing a count.
+    for (const bad of [-1, 2.5, '4', 100001, undefined]) assert.equal((await put('berry-besties', bad)).status, 422, String(bad));
+    assert.equal((await put('no-such-product', 3)).status, 404);
+    const set = await put('berry-besties', 2);
+    assert.equal(set.status, 200);
+    assert.deepEqual((await set.json()).stock, { 'berry-besties': 2 });
+    assert.deepEqual((await (await s.request('GET', '/api/admin/catalog', { cookie })).json()).stock, { 'berry-besties': 2 });
+    const audit = JSON.parse(s.app.db.raw.prepare("SELECT detail FROM admin_audit WHERE event = 'stock_edit'").get().detail);
+    assert.deepEqual(audit, { id: 'berry-besties', from: null, to: 2 });
+
+    // An order request takes the items and emails the customer once.
+    const place = () => s.request('POST', '/api/orders', { body: { items: [{ id: 'berry-besties', variantId: '', qty: 1 }], details: DETAILS, expectedTotal: 199 + 60, idempotencyKey: crypto.randomUUID() } });
+    const a = await (await place()).json();
+    const b = await (await place()).json();
+    assert.equal(stock.get('berry-besties'), 0);
+    assert.equal((await place()).status, 409, 'sold out');
+    await mail.drain();
+    assert.deepEqual(sent.map((m) => m.subject), [`We got your order request ${a.ref}`, `We got your order request ${b.ref}`]);
+
+    // Cancelling an order puts its item back on sale (once).
+    const move = (ref, status) => s.request('POST', `/api/admin/orders/${ref}/status`, { body: { status }, cookie });
+    assert.equal((await move(b.ref, 'cancelled')).status, 200);
+    assert.equal(stock.get('berry-besties'), 1);
+    assert.equal(stock.release(s.app.db.byRef(b.ref).id), false);
+    assert.equal(stock.get('berry-besties'), 1);
+
+    // Delivered = complete: the invoice goes out with the PDF attached, exactly once.
+    for (const st of ['confirmed', 'shipped']) assert.equal((await move(a.ref, st)).status, 200);
+    await mail.drain();
+    assert.equal(sent.length, 2, 'no email for confirmed / shipped');
+    assert.equal((await move(a.ref, 'delivered')).status, 200);
+    await mail.drain();
+    assert.equal(sent.length, 3);
+    const invoice = sent[2];
+    assert.equal(invoice.subject, `Your invoice for order ${a.ref}`);
+    assert.equal(invoice.to, 'asha@example.com');
+    assert.equal(invoice.attachments[0].filename, `invoice-${a.ref}.pdf`);
+    assert.ok(invoice.attachments[0].content.toString('latin1').includes(`(Invoice no. ${a.ref})`));
+    assert.equal(stock.get('berry-besties'), 1, 'a delivered order keeps its item');
+
+    // The order page tells the owner what was emailed.
+    const detail = (await (await s.request('GET', `/api/admin/orders/${a.ref}`, { cookie })).json()).order;
+    assert.deepEqual(detail.emails.map((e) => [e.kind, e.sentAt !== '', e.gaveUp]), [['confirmation', true, false], ['invoice', true, false]]);
+    assert.equal(detail.oversold, false);
+
+    // Deleting a product removes its count.
+    const cat = await (await s.request('GET', '/api/admin/catalog', { cookie })).json();
+    assert.equal((await s.request('DELETE', '/api/admin/products/berry-besties', { body: { version: cat.version }, cookie })).status, 200);
+    assert.equal(stock.get('berry-besties'), null);
   } finally { await s.stop(); }
 });
 

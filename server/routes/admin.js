@@ -60,7 +60,7 @@ export function csvCell(value) {
 }
 
 export function createAdminModule(ctx) {
-  const { config, db, sessions, cookies, HttpError, readJson, readBody, sendJson, sendText, limit, clientIp, log } = ctx;
+  const { config, db, stock, mail, sessions, cookies, HttpError, readJson, readBody, sendJson, sendText, limit, clientIp, log } = ctx;
   const raw = db.raw;
 
   raw.exec(`
@@ -325,6 +325,9 @@ export function createAdminModule(ctx) {
       notes: o.notes,
       payment: { razorpayOrderId: o.razorpay_order_id || '', razorpayPaymentId: o.razorpay_payment_id || '' },
       customerId: o.customer_id ?? null,
+      // Paid after its unpaid hold ran out, when the items were already gone (see server/lib/stock.js).
+      oversold: o.stock_held === 2,
+      emails: mail.forOrder(o.id),
       nextStatuses: TRANSITIONS[o.status] || [],
     };
   }
@@ -347,6 +350,10 @@ export function createAdminModule(ctx) {
     if (q.setStatus.run(b.status, new Date().toISOString(), ref, o.status).changes !== 1) {
       throw new HttpError(409, 'CONFLICT', 'This order changed since you opened it. Reload to see its current status.');
     }
+    // A cancelled order puts its items back on sale.
+    if (b.status === 'cancelled') { try { stock.release(o.id); } catch (err) { log.error(`[stock] ${ref}: ${err.message}`); } }
+    // A delivered order is complete: send the customer their invoice (PDF attached).
+    if (b.status === 'delivered') mail.queue(o.id, 'invoice');
     audit(req, 'order_status', maskEmail(session.data.email), { ref, from: o.status, to: b.status });
     log.info(`[admin] ${ref}: ${o.status} -> ${b.status}`);
     sendJson(res, 200, { order: orderOut(db.byRef(ref)) });
@@ -356,20 +363,36 @@ export function createAdminModule(ctx) {
 
   const who = (s) => maskEmail(s.data.email);
 
-  function getCatalog(req, res) { sendJson(res, 200, editor.load()); }
+  /** The catalogue for the editor, plus `stock`: { productId: number left } for counted products. */
+  const catalogOut = (version) => ({ ...editor.load(), ...(version ? { version } : {}), stock: Object.fromEntries(stock.all()) });
+
+  function getCatalog(req, res) { sendJson(res, 200, catalogOut()); }
+
+  /** Sets how many of a product are available now. `qty: null` = stop counting it (made to order). */
+  async function saveStock(req, res, id, s) {
+    if (!ID_RE.test(id) || !editor.productIds().has(id)) throw new HttpError(404, 'NOT_FOUND', 'Product not found.');
+    const b = await readJson(req, 1024);
+    if (b.qty !== null && (!Number.isInteger(b.qty) || b.qty < 0 || b.qty > 100000)) {
+      throw new HttpError(422, 'VALIDATION', 'Number in stock must be a whole number from 0 to 1,00,000 (or left empty).');
+    }
+    const before = stock.get(id);
+    stock.set(id, b.qty);
+    audit(req, 'stock_edit', who(s), { id, from: before, to: b.qty });
+    sendJson(res, 200, catalogOut());
+  }
 
   async function saveStore(req, res, s) {
     const b = await readJson(req, 32 * 1024);
     const { version } = editor.updateStore(b.version, b.store);
     audit(req, 'store_edit', who(s));
-    sendJson(res, 200, { ...editor.load(), version });
+    sendJson(res, 200, catalogOut(version));
   }
 
   async function saveCustomReviews(req, res, s) {
     const b = await readJson(req, 64 * 1024);
     const { version } = editor.updateCustomReviews(b.version, b.reviews);
     audit(req, 'custom_reviews_edit', who(s), { count: b.reviews.length });
-    sendJson(res, 200, { ...editor.load(), version });
+    sendJson(res, 200, catalogOut(version));
   }
 
   async function saveProduct(req, res, id, s) {
@@ -377,22 +400,23 @@ export function createAdminModule(ctx) {
     const b = await readJson(req, 64 * 1024);
     const { version } = editor.updateProduct(b.version, id, b.product);
     audit(req, 'product_edit', who(s), { id });
-    sendJson(res, 200, { ...editor.load(), version });
+    sendJson(res, 200, catalogOut(version));
   }
 
   async function addProduct(req, res, s) {
     const b = await readJson(req, 64 * 1024);
     const { version } = editor.addProduct(b.version, b.product);
     audit(req, 'product_add', who(s), { id: b.product.id.trim() });
-    sendJson(res, 201, { ...editor.load(), version });
+    sendJson(res, 201, catalogOut(version));
   }
 
   async function deleteProduct(req, res, id, s) {
     if (!ID_RE.test(id)) throw new HttpError(404, 'NOT_FOUND', 'Product not found.');
     const b = await readJson(req, 1024);
     const { version } = editor.deleteProduct(b.version, id);
+    stock.set(id, null); // its count goes with it
     audit(req, 'product_delete', who(s), { id });
-    sendJson(res, 200, { ...editor.load(), version });
+    sendJson(res, 200, catalogOut(version));
   }
 
   // ---------- photos ----------
@@ -494,6 +518,7 @@ export function createAdminModule(ctx) {
     ['POST', /^\/api\/admin\/products$/, (req, res, s) => addProduct(req, res, s)],
     ['PUT', new RegExp(`^/api/admin/products/${ID}$`), (req, res, s, id) => saveProduct(req, res, id, s)],
     ['DELETE', new RegExp(`^/api/admin/products/${ID}$`), (req, res, s, id) => deleteProduct(req, res, id, s)],
+    ['PUT', new RegExp(`^/api/admin/products/${ID}/stock$`), (req, res, s, id) => saveStock(req, res, id, s)],
     ['GET', new RegExp(`^/api/admin/products/${ID}/photos$`), (req, res, s, id) => listPhotos(req, res, id)],
     ['POST', new RegExp(`^/api/admin/products/${ID}/photos$`), (req, res, s, id) => uploadPhoto(req, res, id, s)],
     ['POST', new RegExp(`^/api/admin/products/${ID}/photos/order$`), (req, res, s, id) => reorderPhotos(req, res, id, s)],

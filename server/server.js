@@ -11,6 +11,8 @@ import { watchPhotos } from './lib/images.js';
 import { createCatalog } from './lib/catalog.js';
 import { openDb } from './lib/db.js';
 import { createRazorpay } from './lib/razorpay.js';
+import { createStock, OutOfStockError } from './lib/stock.js';
+import { createMailer, createSmtpSender } from './lib/mail.js';
 import { createRateLimiter, createRedisRateLimiter } from './lib/ratelimit.js';
 import { openRedis, isPlainRemoteRedis } from './lib/redis.js';
 import { createGoogleVerifier, createSessions, createCookieJar } from './lib/auth.js';
@@ -65,6 +67,15 @@ export function createApp(overrides = {}) {
   const catalog = createCatalog({ catalogFile: config.catalogFile, publicDir: config.publicDir, log });
   const db = openDb(config.dbFile);
   const razorpay = config.razorpay ? createRazorpay(config.razorpay, overrides.fetch) : null;
+  // Stock counts and holds (see server/lib/stock.js). `overrides.now` lets tests move the clock.
+  const stock = createStock(db.raw, { holdMinutes: config.stockHoldMinutes ?? 15, log, now: overrides.now });
+  // Order emails (see server/lib/mail.js). Off unless SMTP is set up; tests pass their own `mailer`.
+  const mailSend = overrides.mailer !== undefined ? overrides.mailer
+    : (config.mail && config.emailsEnabled !== false ? createSmtpSender(config.mail) : null);
+  const mail = createMailer(db.raw, {
+    send: mailSend, from: config.mail?.from || 'Bunayi Baby <orders@example.com>', publicOrigin: config.publicOrigin,
+    getStore: () => catalog.get().store, log, now: overrides.now,
+  });
   // Rate limits: in Redis when REDIS_URL is set (shared by every server process, kept across
   // restarts), otherwise in this process's memory. The Redis limiter falls back to memory by itself.
   const memoryHit = createRateLimiter();
@@ -217,9 +228,27 @@ export function createApp(overrides = {}) {
   function checkoutInfo() {
     const cat = catalog.get();
     if (!cat.store.pricesFinal) return { mode: 'disabled', reason: 'PRICES_NOT_FINAL' };
-    if (razorpay) return { mode: 'razorpay', keyId: razorpay.keyId };
+    const paymentsOn = config.paymentsEnabled !== false; // the PAYMENTS_ENABLED switch in .env
+    if (razorpay && paymentsOn) return { mode: 'razorpay', keyId: razorpay.keyId };
     if (config.allowOrderRequests) return { mode: 'request' };
-    return { mode: 'disabled', reason: 'NO_GATEWAY' };
+    return { mode: 'disabled', reason: razorpay && !paymentsOn ? 'PAYMENTS_OFF' : 'NO_GATEWAY' };
+  }
+
+  /** The catalogue as visitors see it: counted products also get `stockLeft`, and 0 left means sold out. */
+  function publicCatalog() {
+    const pub = catalog.toPublic(checkoutInfo());
+    const left = stock.all();
+    if (left.size) {
+      pub.products = pub.products.map((p) => (left.has(p.id) ? { ...p, stockLeft: left.get(p.id), inStock: p.inStock && left.get(p.id) > 0 } : p));
+    }
+    return pub;
+  }
+
+  /** An order has just been paid: settle its stock hold. Never throws (the payment already happened). */
+  function afterPaid(order, via) {
+    log.info(`[orders] ${order.ref} paid${via ? ` (${via})` : ''}`);
+    try { stock.confirmPaid(order.id); } catch (err) { log.error(`[stock] ${order.ref}: ${err.message}`); }
+    mail.queue(order.id, 'confirmation');
   }
 
   const maskEmail = (e) => e.replace(/^(.).*(@.*)$/, '$1•••$2');
@@ -265,15 +294,32 @@ export function createApp(overrides = {}) {
         lines: priced.lines, subtotal: priced.subtotal, shipping, total, details: details.values,
         customerId: accounts.customerIdFor(req),
       };
-      for (let attempt = 0; ; attempt += 1) {
-        try { order = db.insertOrder({ ...row, ref: newRef() }); break; } catch (err) {
-          const again = db.byIdem(idemKey); // lost a race with an identical request
-          if (again) { order = again; db.setToken(order.id, sha256(token)); break; }
-          if (attempt >= 3) throw err;
+      // The items leave stock and the order is saved in ONE transaction, so two customers can never
+      // both get the last item: the slower one is told it just sold out, and nothing is saved for them.
+      const insert = () => {
+        for (let attempt = 0; ; attempt += 1) {
+          try { return db.insertOrder({ ...row, ref: newRef() }); } catch (err) {
+            if (db.byIdem(idemKey) || attempt >= 3) throw err; // an identical request won the race, or a real error
+          }
         }
+      };
+      try {
+        order = stock.reserve(priced.lines, insert);
+      } catch (err) {
+        if (err instanceof OutOfStockError) {
+          const name = cat.productsById.get(err.productId)?.name || 'An item';
+          throw new HttpError(409, 'OUT_OF_STOCK', err.left > 0
+            ? `Only ${err.left} of ${name} ${err.left === 1 ? 'is' : 'are'} left. Please lower the quantity and try again.`
+            : `Sorry, ${name} just sold out. Please remove it from your bag to continue.`, { productId: err.productId, left: err.left });
+        }
+        const again = db.byIdem(idemKey); // lost a race with an identical request (its stock is already held)
+        if (!again) throw err;
+        order = again;
+        db.setToken(order.id, sha256(token));
       }
     }
 
+    if (order.status === 'requested') mail.queue(order.id, 'confirmation'); // once per order, even if retried
     const out = { ref: order.ref, token, status: order.status, mode: order.mode };
     if (order.mode === 'razorpay' && order.status === 'pending_payment') {
       if (!razorpay) throw new HttpError(503, 'CHECKOUT_DISABLED', 'Online payment is not available right now.');
@@ -311,7 +357,7 @@ export function createApp(overrides = {}) {
       log.warn(`[payments] bad signature for ${order.ref}`);
       throw new HttpError(400, 'PAYMENT_NOT_VERIFIED', 'We could not verify this payment.');
     }
-    if (db.markPaid(order.id, b.razorpay_payment_id)) log.info(`[orders] ${order.ref} paid`);
+    if (db.markPaid(order.id, b.razorpay_payment_id)) afterPaid(order);
     sendJson(res, 200, { ok: true, status: db.byRef(order.ref).status });
   }
 
@@ -326,7 +372,7 @@ export function createApp(overrides = {}) {
       const p = event.payload?.payment?.entity;
       const order = p && typeof p.order_id === 'string' ? db.byRazorpayOrder(p.order_id) : null;
       if (order && p.status === 'captured' && p.currency === 'INR' && p.amount === order.total * 100 && typeof p.id === 'string') {
-        if (db.markPaid(order.id, p.id)) log.info(`[orders] ${order.ref} paid (webhook)`);
+        if (db.markPaid(order.id, p.id)) afterPaid(order, 'webhook');
       } else if (order) {
         log.warn(`[webhook] payment did not match order ${order.ref}`);
       }
@@ -372,7 +418,7 @@ export function createApp(overrides = {}) {
     await limit(req, 'api', 240, 60_000);
     const route = `${req.method} ${pathname}`;
     if (route === 'GET /api/catalog') {
-      const data = JSON.stringify(catalog.toPublic(checkoutInfo()));
+      const data = JSON.stringify(publicCatalog());
       const version = sha256(data);
       return sendPacked(req, res, 200, { key: 'api:catalog', version, getRaw: () => Buffer.from(data), type: 'application/json; charset=utf-8', etag: `"${version.slice(0, 20)}"`, cache: 'no-cache' });
     }
@@ -451,7 +497,7 @@ export function createApp(overrides = {}) {
   }
 
   function indexPage(indexFile, stat, isHome) {
-    const pub = catalog.toPublic(checkoutInfo());
+    const pub = publicCatalog();
     const data = JSON.stringify(pub).replace(/</g, LT);
     const key = `${stat.mtimeMs}|${assets ? assets.js + assets.css : ''}|${sha256(data)}`;
     const slot = isHome ? 'home' : 'other';
@@ -525,7 +571,7 @@ export function createApp(overrides = {}) {
   // ---------- Customer accounts + admin modules (see server/routes/*.js) ----------
   const sessions = createSessions(db.raw);
   const moduleCtx = Object.freeze({
-    config, db, catalog, log, sessions,
+    config, db, catalog, log, sessions, stock, mail,
     cookies: createCookieJar({ isProd: config.isProd }),
     presence: createPresence(), // live visitors (memory only), see server/lib/presence.js
     verifyGoogle: createGoogleVerifier({ clientId: config.googleClientId, fetchImpl: overrides.fetch }),
@@ -544,6 +590,7 @@ export function createApp(overrides = {}) {
   server.keepAliveTimeout = 5_000;
   server.maxHeadersCount = 60;
   server.on('close', () => {
+    mail.stop();
     try { db.close(); } catch { /* already closed */ }
     redis?.close().catch(() => { /* already closed */ });
   });
@@ -565,7 +612,7 @@ export function createApp(overrides = {}) {
       }
     } catch { /* keep the linked stylesheet */ }
   }
-  return { server, config, db, checkoutInfo, setAssets, redisReady, closeRedis, rateLimitBackend };
+  return { server, config, db, stock, mail, checkoutInfo, setAssets, redisReady, closeRedis, rateLimitBackend };
 }
 
 // Start only when run directly (node server/server.js), not when imported by tests.
@@ -577,7 +624,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const p of problems) console.error(`  - ${p}`);
     process.exit(1);
   }
-  const { server, config, checkoutInfo, setAssets } = createApp();
+  const { server, config, checkoutInfo, setAssets, mail } = createApp();
+  mail.start(); // retries waiting order emails once a minute
   // Minify + bundle the JS and CSS, and convert any new photos to WebP, before opening the doors.
   setAssets(await buildAssets({ publicDir: config.publicDir }));
   await watchPhotos({ root: ROOT, publicDir: config.publicDir });
@@ -589,6 +637,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const co = checkoutInfo();
     console.log(`Bunayi Baby is running at http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${server.address().port}`);
     console.log(`Checkout: ${co.mode}${co.reason ? ` (${co.reason})` : ''}`);
+    console.log(`Order emails: ${mail.enabled ? `on (sent through ${config.mail.host})` : config.mail ? 'off (EMAILS_ENABLED is off)' : 'off (set SMTP_HOST, SMTP_USER and SMTP_PASS in .env to turn them on)'}`);
     console.log(`Rate limits: ${config.redisUrl ? 'shared in Redis (this server\'s memory is used while Redis is unreachable)' : 'kept in this server\'s memory (set REDIS_URL to share them via Redis)'}`);
   });
   const stop = () => server.close(() => process.exit(0));

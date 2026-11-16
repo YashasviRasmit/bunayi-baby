@@ -247,7 +247,7 @@ export function checkoutView() {
           if (!root.isConnected) return;
           setBusy(false);
           if (err.code === 'VALIDATION' && err.fields) { showErrors(form, err.fields); msg.textContent = err.message; return; }
-          if (err.code === 'PRICE_CHANGED' || err.code === 'CART_INVALID') {
+          if (err.code === 'PRICE_CHANGED' || err.code === 'CART_INVALID' || err.code === 'OUT_OF_STOCK') {
             // Refresh the catalogue so the customer sees the up-to-date bag before trying again.
             sessionStorage.setItem('bunayi.checkout.notice', err.message);
             try { await loadCatalog(); } catch { /* keep the old one */ }
