@@ -77,12 +77,13 @@ test('security headers, static files and path traversal', async () => {
     assert.equal(home.headers.get('x-frame-options'), 'DENY');
 
     assert.equal((await fetch(s.base + '/shop')).status, 200);
-    for (const page of ['/keychains', '/floral-collection', '/cute-characters']) {
+    for (const page of ['/keychains', '/floral-collection', '/cute-characters', '/custom-orders']) {
       const r = await fetch(s.base + page);
       assert.equal(r.status, 200, page);
       assert.equal(r.headers.get('x-robots-tag'), null, `${page} can be found by search engines`);
     }
     assert.equal((await fetch(s.base + '/keychains-extra')).status, 404);
+    assert.equal((await fetch(s.base + '/custom-orders/extra')).status, 404);
     assert.equal((await fetch(s.base + '/product/berry-besties')).status, 200);
     assert.equal((await fetch(s.base + '/no-such-page')).status, 404);
     assert.equal((await fetch(s.base + '/js/app.js')).status, 200);
@@ -305,4 +306,49 @@ test('photos are converted to resized WebP files', async () => {
   assert.ok(fs.existsSync(path.join(root, 'photos', 'Berry Besties.JPG')), 'original is kept');
   const second = await optimisePhotos({ root, publicDir, log: quiet });
   assert.equal(second.converted, 0, 'unchanged photos are not converted again');
+});
+
+test('custom-order reviews in catalog.json are checked and reach the shop as plain text', async () => {
+  const { parseCatalog } = await import('../server/lib/catalog.js');
+  const base = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'catalog.json'), 'utf8'));
+  const ok = parseCatalog({ ...base, customReviews: [{ name: ' Meera K. ', text: 'My name keychain is perfect!', piece: 'Name keychain' }, { name: 'Ravi', text: '<b>Lovely</b>' }] });
+  assert.deepEqual(ok.customReviews, [
+    { name: 'Meera K.', text: 'My name keychain is perfect!', piece: 'Name keychain' },
+    { name: 'Ravi', text: '<b>Lovely</b>', piece: '' }, // stored as text; the page escapes it when drawing
+  ]);
+  for (const bad of ['nope', [null], [{ name: 'A' }], [{ name: '', text: 'x' }], [{ name: 'A', text: 'x'.repeat(601) }], [{ name: 'A', text: 'x', piece: 5 }], Array(51).fill({ name: 'A', text: 'x' })]) {
+    assert.throws(() => parseCatalog({ ...base, customReviews: bad }), /customReviews/, JSON.stringify(bad).slice(0, 60));
+  }
+
+  const s = await start({ mutate: (c) => { c.customReviews = [{ name: 'Meera K.', text: 'So pretty', piece: 'Name keychain' }]; } });
+  try {
+    const cat = await (await fetch(s.base + '/api/catalog')).json();
+    assert.deepEqual(cat.customReviews, [{ name: 'Meera K.', text: 'So pretty', piece: 'Name keychain' }]);
+  } finally { await s.stop(); }
+});
+
+test('custom-order example photos: converted from photos/custom and listed in the catalogue', async () => {
+  const { optimisePhotos } = await import('../server/lib/images.js');
+  const { createCatalog } = await import('../server/lib/catalog.js');
+  const sharp = (await import('sharp')).default;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bunayi-custom-'));
+  try {
+    const publicDir = path.join(root, 'public');
+    fs.mkdirSync(path.join(root, 'photos', 'custom'), { recursive: true });
+    await sharp({ create: { width: 2400, height: 1800, channels: 3, background: '#e8b4b8' } }).png().toFile(path.join(root, 'photos', 'custom', 'Name Keychain.PNG'));
+    const r = await optimisePhotos({ root, publicDir, log: quiet });
+    assert.equal(r.failed.length, 0);
+    const out = await sharp(path.join(publicDir, 'images', 'custom', 'name-keychain.webp')).metadata();
+    assert.deepEqual([out.format, out.width], ['webp', 800]);
+    // Only plain image names are listed; anything else in the folder is ignored.
+    fs.writeFileSync(path.join(publicDir, 'images', 'custom', 'notes.txt'), 'x');
+    fs.writeFileSync(path.join(publicDir, 'images', 'custom', 'odd;name.webp'), 'x');
+    const catalogFile = path.join(root, 'catalog.json');
+    fs.copyFileSync(path.join(ROOT, 'data', 'catalog.json'), catalogFile);
+    const pub = createCatalog({ catalogFile, publicDir, log: quiet }).toPublic({});
+    assert.equal(pub.custom.length, 1);
+    assert.match(pub.custom[0], /^\/images\/custom\/name-keychain\.webp\?v=[a-z0-9]+$/);
+    assert.deepEqual(pub.gallery, []);
+    assert.deepEqual(pub.customReviews, [], 'no customReviews in the file = an empty list');
+  } finally { try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); } catch { /* harmless */ } }
 });

@@ -1,4 +1,4 @@
-// Photo optimiser. Drop original photos into /photos (and /photos/gallery) and this turns each
+// Photo optimiser. Drop original photos into /photos (and /photos/gallery, /photos/custom) and this turns each
 // one into small, fast WebP files for the website:
 //   photos/berry-besties.jpg  ->  public/images/products/berry-besties.webp      (max 1200 px)
 //                                 public/images/products/md/berry-besties.webp   (max 800 px)
@@ -34,6 +34,8 @@ export async function optimisePhotos({ root, publicDir, photosDir = path.join(ro
   const jobs = [
     { from: photosDir, to: path.join(publicDir, 'images', 'products'), sizes: [['', 1200, 80], ['md', 800, 76], ['sm', 480, 72]] },
     { from: path.join(photosDir, 'gallery'), to: path.join(publicDir, 'images', 'gallery'), sizes: [['', 800, 76]] },
+    // Example photos of past custom orders, shown on the /custom-orders page.
+    { from: path.join(photosDir, 'custom'), to: path.join(publicDir, 'images', 'custom'), sizes: [['', 800, 76]] },
   ];
 
   for (const job of jobs) {
@@ -77,6 +79,7 @@ export async function optimisePhotos({ root, publicDir, photosDir = path.join(ro
 export function watchPhotos(opts) {
   const dir = path.join(opts.root, 'photos');
   fs.mkdirSync(path.join(dir, 'gallery'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'custom'), { recursive: true });
   let running = false;
   let again = false;
   let timer = null;

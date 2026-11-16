@@ -365,6 +365,13 @@ export function createAdminModule(ctx) {
     sendJson(res, 200, { ...editor.load(), version });
   }
 
+  async function saveCustomReviews(req, res, s) {
+    const b = await readJson(req, 64 * 1024);
+    const { version } = editor.updateCustomReviews(b.version, b.reviews);
+    audit(req, 'custom_reviews_edit', who(s), { count: b.reviews.length });
+    sendJson(res, 200, { ...editor.load(), version });
+  }
+
   async function saveProduct(req, res, id, s) {
     if (!ID_RE.test(id)) throw new HttpError(404, 'NOT_FOUND', 'Product not found.');
     const b = await readJson(req, 64 * 1024);
@@ -483,6 +490,7 @@ export function createAdminModule(ctx) {
     ['POST', /^\/api\/admin\/orders\/([A-Z0-9-]{1,20})\/status$/, (req, res, s, ref) => changeStatus(req, res, ref, s)],
     ['GET', /^\/api\/admin\/catalog$/, (req, res) => getCatalog(req, res)],
     ['PUT', /^\/api\/admin\/store$/, (req, res, s) => saveStore(req, res, s)],
+    ['PUT', /^\/api\/admin\/custom-reviews$/, (req, res, s) => saveCustomReviews(req, res, s)],
     ['POST', /^\/api\/admin\/products$/, (req, res, s) => addProduct(req, res, s)],
     ['PUT', new RegExp(`^/api/admin/products/${ID}$`), (req, res, s, id) => saveProduct(req, res, id, s)],
     ['DELETE', new RegExp(`^/api/admin/products/${ID}$`), (req, res, s, id) => deleteProduct(req, res, id, s)],

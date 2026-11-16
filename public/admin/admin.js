@@ -329,6 +329,7 @@ async function productsView(panel) {
     cat.store.pricesFinal ? null : h('p', { class: 'notice notice-warn' }, 'Preview mode: the shop does not take orders until you tick "Prices are final" in Store settings.'),
     h('div', { class: 'row' },
       h('button', { type: 'button', class: 'btn', onclick: () => storeForm(panel) }, 'Store settings'),
+      h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => customReviewsForm(panel) }, `Custom order reviews (${(cat.customReviews || []).length})`),
       h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => productForm(panel, null) }, '+ Add a product')),
     list,
   );
@@ -381,6 +382,49 @@ function storeForm(panel) {
   field('Care note', f.careNote),
   field('Contact email', f.contactEmail),
   h('div', { class: 'grid3' }, field('Instagram link', f.instagram), field('Pinterest link', f.pinterest), field('WhatsApp number', f.whatsapp, 'Digits with country code')),
+  h('div', { class: 'row' }, save, h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => productsView(panel) }, 'Cancel')));
+  fill(panel, h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => productsView(panel) }, '‹ Products'), form);
+}
+
+/** Reviews from custom-order customers, shown on the shop's Custom Orders page (/custom-orders). */
+function customReviewsForm(panel) {
+  const cat = state.catalog;
+  const MAX = 50;
+  const rows = h('div', {});
+  const count = () => rows.children.length;
+  const addBtn = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { addRow(); rows.lastElementChild.querySelector('input').focus(); } }, '+ Add a review');
+  const empty = h('p', { class: 'muted' }, 'No reviews yet. The reviews section stays hidden on the shop until you add one.');
+  const refresh = () => { empty.hidden = count() > 0; addBtn.disabled = count() >= MAX; };
+  function addRow(r = { name: '', text: '', piece: '' }) {
+    const name = h('input', { maxlength: '40', required: true, placeholder: 'e.g. Meera K.', value: r.name || '', 'data-review': 'name' });
+    const piece = h('input', { maxlength: '60', placeholder: 'e.g. Name keychain', value: r.piece || '', 'data-review': 'piece' });
+    const body = h('textarea', { rows: '3', maxlength: '600', required: true, 'data-review': 'text' });
+    body.value = r.text || '';
+    const row = h('div', { class: 'card' },
+      h('div', { class: 'grid3' }, field('Customer name', name), field('What they ordered', piece, 'Optional')),
+      field('Their review', body),
+      h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { row.remove(); refresh(); } }, 'Remove this review'));
+    rows.append(row);
+    refresh();
+  }
+  (cat.customReviews || []).forEach(addRow);
+  refresh();
+  const save = h('button', { type: 'submit', class: 'btn' }, 'Save reviews');
+  const form = h('form', { class: 'form', onsubmit: async (e) => {
+    e.preventDefault();
+    const val = (row, k) => row.querySelector(`[data-review="${k}"]`).value;
+    const reviews = [...rows.children].map((row) => ({ name: val(row, 'name'), text: val(row, 'text'), piece: val(row, 'piece') }));
+    save.disabled = true;
+    try {
+      state.catalog = await api('PUT', '/api/admin/custom-reviews', { version: cat.version, reviews });
+      flash('Reviews saved. The Custom Orders page shows them within a few seconds.');
+      productsView(panel);
+    } catch (err) { save.disabled = false; onSaveError(err, panel); }
+  } },
+  h('h2', {}, 'Custom order reviews'),
+  h('p', { class: 'muted' }, 'Kind words from customers who ordered a custom piece. They appear on the Custom Orders page, in this order. Only add reviews real customers gave you.'),
+  empty, rows,
+  h('div', { class: 'row' }, addBtn),
   h('div', { class: 'row' }, save, h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => productsView(panel) }, 'Cancel')));
   fill(panel, h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => productsView(panel) }, '‹ Products'), form);
 }
@@ -544,7 +588,7 @@ async function newsletterView(panel) {
 
 const EVENT_LABEL = {
   sign_in: 'Signed in', sign_in_failed: 'Sign-in refused', sign_in_locked: 'Sign-in locked (too many tries)', sign_in_paused: 'Sign-in paused for an hour (too many wrong codes)', sign_out: 'Signed out',
-  order_status: 'Order status changed', store_edit: 'Store settings edited', product_edit: 'Product edited', product_add: 'Product added',
+  order_status: 'Order status changed', store_edit: 'Store settings edited', custom_reviews_edit: 'Custom order reviews edited', product_edit: 'Product edited', product_add: 'Product added',
   product_delete: 'Product deleted', photo_upload: 'Photo uploaded', photo_delete: 'Photo deleted', photo_reorder: 'Photos reordered',
   newsletter_export: 'Newsletter list downloaded',
   customer_sign_in: 'Customer signed in', customer_sign_out: 'Customer signed out', customer_sign_in_failed: 'Customer sign-in refused',

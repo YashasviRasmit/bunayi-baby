@@ -65,6 +65,10 @@ running, the photos are converted the next time it starts.
 - The second photo (`-2`) is shown when a customer hovers over the product card.
 - Extra lifestyle / packaging / behind-the-scenes photos for the Instagram section go in
   `photos/gallery/` (any file names).
+- Example photos of **custom orders you have made** go in `photos/custom/` (any file names). They
+  appear on the Custom Orders page (`/custom-orders`), up to 24, in file-name order. Until you add
+  some, that page says "coming soon". To remove one, delete it from `photos/custom/` **and** the
+  file with the same name in `public/images/custom/`.
 - The easiest way to remove or reorder photos is the Photos section of the admin page (`/admin`),
   which also deletes the converted WebP files. By hand: delete the photo from `photos/` **and** the
   files with the same name in `public/images/products/` (and its `md` and `sm` folders).
@@ -72,7 +76,25 @@ running, the photos are converted the next time it starts.
 ## The shop's pages
 
 The home page opens with a short welcome, then 8 products straight away (new arrivals first), then
-collections, "Why Bunayi Baby?", reviews, Instagram, and Our Story at the end. Keychains, Floral
+collections, "Why Bunayi Baby?", a small "Have something special in mind?" card, reviews,
+Instagram, and Our Story at the end. That card (and "Custom Orders" in the main menu just before Our Story, the footer, every product
+page and the Contact page) leads to **Custom Orders** (`/custom-orders`), a page only about custom
+work: your example photos from `photos/custom/`, reviews from custom-order customers, how a custom
+order works, a button that opens a direct message to your Instagram, and a "Copy the message"
+button for "Hey, I want to make a custom product".
+
+To add custom-order reviews, the easiest way is the admin page: `/admin` → Products & prices →
+**Custom order reviews** → "+ Add a review" → Save reviews. The section stays hidden on the shop
+until there is at least one review. By hand, it is a `customReviews` list in `data/catalog.json`
+(at the same level as `"store"`; `piece` is optional):
+
+```json
+"customReviews": [
+  { "name": "Meera K.", "text": "My name keychain came out so cute!", "piece": "Name keychain" }
+],
+```
+
+Keychains, Floral
 Collection and Cute Characters each have their own page (`/keychains`, `/floral-collection`,
 `/cute-characters`), linked from the menu; which products appear there is set by each product's
 "tags" in `data/catalog.json` (or the Products tab of /admin).

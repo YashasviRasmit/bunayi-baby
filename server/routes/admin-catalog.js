@@ -128,7 +128,20 @@ export function createCatalogEditor({ catalogFile, HttpError }) {
 
   function load() {
     const { raw, version } = read();
-    return { version, store: raw.store, collections: raw.collections, products: raw.products, tags: TAGS, badges: BADGES };
+    return { version, store: raw.store, collections: raw.collections, products: raw.products, customReviews: raw.customReviews ?? [], tags: TAGS, badges: BADGES };
+  }
+
+  /** Replaces the whole list of custom-order reviews (shown on /custom-orders). Only known fields are kept. */
+  function updateCustomReviews(version, input) {
+    if (!Array.isArray(input) || input.length > 50) throw invalid('Reviews must be a list (max 50).');
+    const reviews = input.map((r) => {
+      if (!isObject(r)) throw invalid('Each review needs a name and the review text.');
+      const out = { name: text(r.name), text: text(r.text) };
+      const piece = text(r.piece ?? '');
+      if (piece) out.piece = piece;
+      return out;
+    });
+    return save(version, (d) => { d.customReviews = reviews; });
   }
 
   const updateStore = (version, input) => save(version, (d) => { d.store = storeFrom(input, d.store); });
@@ -163,5 +176,5 @@ export function createCatalogEditor({ catalogFile, HttpError }) {
 
   function productIds() { try { return new Set(read().raw.products.map((p) => p.id)); } catch { return new Set(); } }
 
-  return { load, updateStore, updateProduct, addProduct, deleteProduct, productIds, backupDir };
+  return { load, updateStore, updateCustomReviews, updateProduct, addProduct, deleteProduct, productIds, backupDir };
 }

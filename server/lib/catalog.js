@@ -103,7 +103,20 @@ export function parseCatalog(raw) {
     return product;
   });
 
-  return { store, collections, products, productsById };
+  // Optional: reviews of custom orders, shown on the /custom-orders page.
+  //   "customReviews": [{ "name": "Aanya S.", "text": "...", "piece": "Name keychain" }]
+  const rawReviews = raw.customReviews ?? [];
+  if (!Array.isArray(rawReviews) || rawReviews.length > 50) fail('"customReviews" must be a list (max 50).');
+  const customReviews = rawReviews.map((r, i) => {
+    if (!r || typeof r !== 'object') fail(`customReviews[${i}] must have a "name" and a "text".`);
+    return {
+      name: str(r.name, `customReviews[${i}].name`, 40),
+      text: str(r.text, `customReviews[${i}].text`, 600),
+      piece: str(r.piece ?? '', `customReviews[${i}].piece`, 60, { allowEmpty: true }),
+    };
+  });
+
+  return { store, collections, products, productsById, customReviews };
 }
 
 /**
@@ -114,7 +127,7 @@ export function createCatalog({ catalogFile, publicDir, log = console }) {
   let current = null;
   let mtime = 0;
   let checkedAt = 0;
-  let imageCache = { at: 0, byProduct: new Map(), gallery: [] };
+  let imageCache = { at: 0, byProduct: new Map(), gallery: [], custom: [] };
 
   function load() {
     const stat = fs.statSync(catalogFile);
@@ -169,10 +182,11 @@ export function createCatalog({ catalogFile, publicDir, log = console }) {
       byProduct.get(id).push({ order, url: `/images/products/${name}${v}`, small, medium });
     }
     for (const arr of byProduct.values()) arr.sort((a, b) => a.order - b.order || a.url.localeCompare(b.url));
-    const gallery = list(path.join(publicDir, 'images', 'gallery'))
-      .filter((n) => GALLERY_RE.test(n)).sort().slice(0, 12)
-      .map((n) => `/images/gallery/${encodeURIComponent(n)}${version(path.join(publicDir, 'images', 'gallery', n))}`);
-    imageCache = { at: now, byProduct, gallery };
+    // Loose photo folders, newest name last: the Instagram strip (gallery/) and custom-order examples (custom/).
+    const folder = (name, max) => list(path.join(publicDir, 'images', name))
+      .filter((n) => GALLERY_RE.test(n)).sort().slice(0, max)
+      .map((n) => `/images/${name}/${encodeURIComponent(n)}${version(path.join(publicDir, 'images', name, n))}`);
+    imageCache = { at: now, byProduct, gallery: folder('gallery', 12), custom: folder('custom', 24) };
     return imageCache;
   }
 
@@ -188,6 +202,8 @@ export function createCatalog({ catalogFile, publicDir, log = console }) {
         return { ...p, images: shots.map((i) => i.url), imagesMedium: shots.map((i) => i.medium), imagesSmall: shots.map((i) => i.small) };
       }),
       gallery: img.gallery,
+      custom: img.custom,
+      customReviews: c.customReviews,
       heroIds: HERO_IDS.filter((id) => c.productsById.has(id)),
       checkout,
     };

@@ -4,7 +4,7 @@ import {
   renderShell, renderCartBody, updateCounts, syncWishButtons, markActiveNav,
   openPanel, closePanel, panelOpen, toast, renderSearchResults, srcsetOf, SIZES,
 } from './ui.js';
-import { homeView, shopView, categoryView, productView, wishlistView, orderView, storyView, infoView, notFoundView } from './views.js';
+import { homeView, shopView, categoryView, productView, wishlistView, orderView, storyView, customView, infoView, notFoundView } from './views.js';
 import { checkoutView } from './checkout.js';
 import { accountView, whenReady } from './account.js';
 import { normaliseEmail } from './shared/rules.js';
@@ -23,6 +23,7 @@ const ROUTES = [
   [/^\/order\/(?<token>[A-Za-z0-9_-]{43})$/, orderView],
   [/^\/account$/, accountView],
   [/^\/our-story$/, storyView],
+  [/^\/custom-orders$/, customView],
   ...['contact', 'shipping', 'returns', 'faqs', 'privacy', 'terms'].map((k) => [new RegExp(`^/${k}$`), infoView(k)]),
 ];
 

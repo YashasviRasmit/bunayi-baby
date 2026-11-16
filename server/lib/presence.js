@@ -6,7 +6,7 @@
 export const ONLINE_MS = 75_000;
 const MAX_VISITORS = 5000; // memory guard: pings from new visitors are ignored beyond this
 
-const STATIC_PAGES = new Set(['/', '/shop', '/keychains', '/floral-collection', '/cute-characters', '/wishlist', '/checkout', '/account', '/our-story', '/contact', '/shipping', '/returns', '/faqs', '/privacy', '/terms']);
+const STATIC_PAGES = new Set(['/', '/shop', '/keychains', '/floral-collection', '/cute-characters', '/wishlist', '/checkout', '/account', '/our-story', '/custom-orders', '/contact', '/shipping', '/returns', '/faqs', '/privacy', '/terms']);
 
 /**
  * Reduces a page address to something safe to keep and show: query strings are dropped, and

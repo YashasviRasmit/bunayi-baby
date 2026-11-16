@@ -7,7 +7,7 @@
 A full-stack e-commerce site for a small handmade-crochet business, built **without a framework**:
 a vanilla-JavaScript single-page storefront, a hand-written Node.js HTTP server and SQLite.
 It has four runtime dependencies (`esbuild`, `sharp`, `qrcode` and the official Redis client
-`@redis/client`), 69 automated tests, and security and speed designed in from the start.
+`@redis/client`), 71 automated tests, and security and speed designed in from the start.
 
 **Highlights**
 
@@ -161,7 +161,7 @@ Other commands:
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Runs the 69 automated tests (2 of them need a Redis, see below; 1 checks Linux file permissions) |
+| `npm test` | Runs the 71 automated tests (2 of them need a Redis, see below; 1 checks Linux file permissions) |
 | `npm run dev` | Restarts the server when server files change |
 | `npm run orders` | Lists orders; `orders show BB-XXXXXXXX`, `orders set BB-XXXXXXXX shipped` |
 | `npm run admin-setup` | Creates the authenticator secret and shows a QR code in the terminal |
@@ -178,7 +178,7 @@ main [README.md](../README.md).
 npm test
 ```
 
-69 tests in 8 files, using Node's built-in test runner (`node:test`) and no test framework. Each test
+71 tests in 8 files, using Node's built-in test runner (`node:test`) and no test framework. Each test
 starts a **real HTTP server on a random port** with its own temporary data folder, database and
 photos folder, so tests never touch real data and can run in any order.
 
@@ -304,7 +304,7 @@ server/
   tools/             command-line tools (orders, admin setup)
 data/catalog.json    products, prices and shop settings
 photos/              original product photos (kept locally, not in the repository; converted into public/images/)
-test/                69 tests + shared helpers (temporary servers, fake Google, TOTP, Redis prefixes)
+test/                71 tests + shared helpers (temporary servers, fake Google, TOTP, Redis prefixes)
 docs/                technical report: decisions, challenges, roadmap
 ```
 

@@ -85,6 +85,7 @@ export const sectionHead = (kicker, title, sub) => html`
 const NAV = [
   ['/', 'Home'], ['/shop', 'Shop All'],
   ...CATEGORIES.map((c) => [c.path, TAGS[c.tag]]),
+  ['/custom-orders', 'Custom Orders'],
   ['/our-story', 'Our Story'],
 ];
 
@@ -128,7 +129,7 @@ export function renderShell() {
       </div>
       <nav aria-label="Quick links">
         <h2 class="foot-h">Quick Links</h2>
-        <a href="/">Home</a><a href="/shop">Shop All</a><a href="/our-story">Our Story</a><a href="/contact">Contact Us</a>
+        <a href="/">Home</a><a href="/shop">Shop All</a><a href="/our-story">Our Story</a><a href="/custom-orders">Custom Orders</a><a href="/contact">Contact Us</a>
       </nav>
       <nav aria-label="Customer support">
         <h2 class="foot-h">Customer Support</h2>

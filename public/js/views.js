@@ -21,6 +21,16 @@ const WHY = [
   ['yarn', 'Cute Meets Creative', 'Unique designs that make everyday accessories special.'],
 ];
 
+/**
+ * The shop's Instagram, taken from the link in catalog.json (so the "@name" can never disagree with it).
+ * `dm` opens a direct message to the shop (ig.me) when the handle is known, else the profile.
+ */
+function instagram() {
+  const url = state.catalog.store.social.instagram || '';
+  const m = /^https:\/\/(?:www\.)?instagram\.com\/([A-Za-z0-9._]{1,30})\/?(?:[?#].*)?$/.exec(url);
+  return { url, label: m ? `@${m[1]}` : 'On Instagram', handle: m ? m[1] : '', dm: m ? `https://ig.me/m/${m[1]}` : url };
+}
+
 /** Home page products: new arrivals first, then the rest in catalogue order. */
 function featuredProducts(count) {
   const list = state.catalog.products.filter((p) => p.inStock);
@@ -47,10 +57,7 @@ export function homeView() {
   const instaTiles = gallery.length
     ? gallery.slice(0, 6).map((src) => html`<img src="${src}" alt="A moment from the Bunayi Baby studio" loading="lazy" decoding="async">`)
     : byIds(['citrus-cuties', 'berry-besties', 'little-blooms', 'shell-yeah', 'sunny-side', 'flutter-friends']).map((p) => media(p, { thumb: true }));
-  const insta = store.social.instagram;
-  // "@name" for the heading, taken from the Instagram link in catalog.json (so it can never disagree with it).
-  const instaHandle = /^https:\/\/(?:www\.)?instagram\.com\/([A-Za-z0-9._]{1,30})\/?(?:[?#].*)?$/.exec(insta || '');
-  const instaLabel = instaHandle ? `@${instaHandle[1]}` : 'On Instagram';
+  const { url: insta, label: instaLabel } = instagram();
 
   const body = html`
     <section class="hero">
@@ -107,6 +114,18 @@ export function homeView() {
       <div class="why">
         ${WHY.map(([ic, title, text]) => html`<div class="why-item reveal"><span class="why-icon">${icon(ic)}</span><h3>${title}</h3><p>${text}</p></div>`)}
       </div>
+    </section>
+
+    <section class="wrap custom-band-wrap">
+      <a class="custom-band reveal" href="/custom-orders">
+        <span class="why-icon" aria-hidden="true">${icon('yarn')}</span>
+        <span class="custom-band-text">
+          <span class="script">made just for you</span>
+          <strong>Have something special in mind?</strong>
+          <span class="muted">Your colours, your idea, stitched by hand. See past custom pieces and how to ask.</span>
+        </span>
+        <span class="link">Custom Orders ${icon('arrow')}</span>
+      </a>
     </section>
 
     <section class="section wrap">
@@ -341,6 +360,7 @@ export function productView({ params }) {
             ${store.deliveryNote ? html`<details><summary>${icon('truck')} Delivery</summary><p>${store.deliveryNote} See <a href="/shipping">shipping information</a>.</p></details>` : ''}
             ${store.careNote ? html`<details><summary>${icon('sparkle')} Care</summary><p>${store.careNote}</p></details>` : ''}
           </div>
+          <p class="small muted pdp-custom">Want it in other colours or a little different? <a href="/custom-orders">Ask for a custom piece</a>.</p>
         </div>
       </div>
     </section>
@@ -524,6 +544,104 @@ export function storyView() {
   return { title: 'Our Story', body };
 }
 
+// ---------- Custom orders ----------
+const CUSTOM_MESSAGE = 'Hey, I want to make a custom product';
+const CUSTOM_STEPS = [
+  ['instagram', 'Message us on Instagram', 'Send us a DM saying you would like a custom piece. Add a photo or a few words about your idea if you have one.'],
+  ['yarn', 'We plan it together', 'We chat about colours, size and design, and tell you the price and how long it will take before anything is made.'],
+  ['gift', 'Handmade, just for you', 'Once you are happy with the plan, we crochet it by hand and send it to your door.'],
+];
+
+export function customView() {
+  const { custom = [], customReviews = [] } = state.catalog;
+  const ig = instagram();
+  const body = html`
+    <section class="page-head">
+      <div class="wrap">
+        <p class="script">made just for you</p>
+        <h1>Custom Orders</h1>
+        <p class="lede">Dreaming of a keychain in your favourite colours, a flower for someone special, or a little character that is all yours? We love making one-of-a-kind pieces.</p>
+        <button type="button" class="btn btn-primary" data-jump-order>How to Order a Custom Piece</button>
+      </div>
+    </section>
+
+    <section class="section-tight wrap">
+      ${sectionHead('a few we have made', 'Past Custom Pieces', custom.length ? 'Every one started as a message. Yours could be next.' : '')}
+      ${custom.length
+        ? html`<div class="custom-grid reveal">${custom.map((src) => html`<div class="insta-tile"><img src="${src}" alt="A custom crochet piece made by Bunayi Baby" loading="lazy" decoding="async"></div>`)}</div>`
+        : html`<p class="center muted">Photos of past custom pieces are coming soon. Until then, have a look at the <a href="/shop">shop</a> for ideas.</p>`}
+    </section>
+
+    ${customReviews.length ? html`
+      <section class="section wrap">
+        ${sectionHead('kind words', 'From Our Custom Order Customers')}
+        <div class="reviews custom-reviews">
+          ${customReviews.map((r) => html`
+            <figure class="review reveal">
+              <blockquote>${r.text}</blockquote>
+              <figcaption>${r.name}${r.piece ? html`<span class="muted small"> · ${r.piece}</span>` : ''}</figcaption>
+            </figure>`)}
+        </div>
+      </section>` : ''}
+
+    <section class="wrap section-tight custom-how" id="how-to-order" tabindex="-1">
+      ${sectionHead('it is easy', 'How to Order')}
+      <ol class="custom-steps">
+        ${CUSTOM_STEPS.map(([ic, title, text], i) => html`
+          <li class="why-item reveal"><span class="why-icon" aria-hidden="true">${icon(ic)}</span><h2><span class="sr-only">Step ${i + 1}: </span>${title}</h2><p>${text}</p></li>`)}
+      </ol>
+
+      <div class="custom-ask reveal">
+        <p class="script">just send us this</p>
+        <p class="custom-msg" data-custom-msg>“${CUSTOM_MESSAGE}”</p>
+        ${ig.url
+          ? html`
+            <div class="custom-actions">
+              <a class="btn btn-primary" href="${ig.dm}" target="_blank" rel="noopener noreferrer">${icon('instagram')} Message us on Instagram</a>
+              <button type="button" class="btn btn-ghost" data-copy-msg>Copy the message</button>
+            </div>
+            <p class="muted small" role="status" aria-live="polite" data-copy-status>Opens Instagram${ig.handle ? html` (${ig.label})` : ''} in a new tab. Paste the message and tell us your idea.</p>`
+          : html`<p class="notice">Our Instagram link is being set up. Meanwhile you can reach us from the <a href="/contact">contact page</a>.</p>`}
+      </div>
+    </section>
+
+    <section class="wrap narrow prose section-tight">
+      <h2>Good to know</h2>
+      <ul>
+        <li>Custom pieces are made to order, so they usually take a little longer than items from the shop. We will tell you the timing before we start.</li>
+        <li>The price depends on the size and detail of the design. You will always know it before you decide.</li>
+        <li>Being handmade, your piece will be close to what we plan together but never machine-identical. That is part of its charm.</li>
+      </ul>
+    </section>`;
+
+  const after = (root) => {
+    // Scrolls to the "How to Order" part (a plain #link would make the router redraw the page).
+    $('[data-jump-order]', root).addEventListener('click', () => {
+      const how = $('#how-to-order', root);
+      const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      how.focus({ preventScroll: true }); // focus first: focusing afterwards would cancel the smooth scroll
+      how.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+    });
+    const btn = $('[data-copy-msg]', root);
+    if (!btn) return;
+    btn.addEventListener('click', async () => {
+      const status = $('[data-copy-status]', root);
+      try {
+        await navigator.clipboard.writeText(CUSTOM_MESSAGE);
+        status.textContent = 'Copied! Now open Instagram and paste it into a message to us.';
+      } catch {
+        // Clipboard blocked (older browser or no permission): select the text so it can be copied by hand.
+        const range = document.createRange();
+        range.selectNodeContents($('[data-custom-msg]', root));
+        const sel = window.getSelection();
+        sel.removeAllRanges(); sel.addRange(range);
+        status.textContent = 'Press and hold (or Ctrl + C) to copy the selected message.';
+      }
+    });
+  };
+  return { title: 'Custom Orders', body, after };
+}
+
 const draft = html`<p class="notice">This page is a starting draft. The shop owner should review and finalise it before launch.</p>`;
 
 const INFO = {
@@ -535,7 +653,7 @@ const INFO = {
       social.instagram && html`<li>Instagram: <a href="${social.instagram}" target="_blank" rel="noopener noreferrer">send us a DM</a></li>`,
     ].filter(Boolean);
     return ['Contact Us', 'say hello', html`
-      <p>Questions about an order, a custom request, or just want to say hi? We would love to hear from you.</p>
+      <p>Questions about an order, a <a href="/custom-orders">custom request</a>, or just want to say hi? We would love to hear from you.</p>
       ${ways.length ? html`<ul>${ways}</ul>` : html`<p class="notice">Our contact details are being set up and will appear here very soon.</p>`}
       <p>Already ordered? <a href="/account">Track your order here</a>.</p>`];
   },

@@ -23,6 +23,7 @@ const DATA_ROUTES = [
   ['POST', '/api/admin/orders/BB-ABCDEFGH/status'],
   ['GET', '/api/admin/catalog'],
   ['PUT', '/api/admin/store'],
+  ['PUT', '/api/admin/custom-reviews'],
   ['POST', '/api/admin/products'],
   ['PUT', '/api/admin/products/berry-besties'],
   ['DELETE', '/api/admin/products/berry-besties'],
@@ -355,9 +356,23 @@ test('catalogue edits are validated, conflict-checked, atomic and backed up', as
     const ids = JSON.parse(fs.readFileSync(s.catalogFile, 'utf8')).products.map((x) => x.id);
     assert.ok(ids.includes('tiny-turtle') && !ids.includes('sunny-side'));
 
+    // Custom-order reviews: checked like everything else, unknown fields dropped, stale saves refused.
+    v = (await del.json()).version;
+    const putReviews = (reviews, version = v) => s.request('PUT', '/api/admin/custom-reviews', { body: { version, reviews }, cookie });
+    for (const bad of ['nope', [null], [{ name: 'A' }], [{ name: '', text: 'x' }], [{ name: 'A', text: 'x'.repeat(601) }], [{ name: 'A', text: 'x', piece: 5 }], Array(51).fill({ name: 'A', text: 'x' })]) {
+      assert.equal((await putReviews(bad)).status, 422, JSON.stringify(bad).slice(0, 60));
+    }
+    assert.equal((await putReviews([{ name: 'A', text: 'x' }], cat.version)).status, 409);
+    const rv = await putReviews([{ name: '  Meera K. ', text: ' <b>So cute</b> ', piece: 'Name keychain', stars: 5 }, { name: 'Ravi', text: 'Lovely', piece: '' }]);
+    assert.equal(rv.status, 200);
+    const want = [{ name: 'Meera K.', text: '<b>So cute</b>', piece: 'Name keychain' }, { name: 'Ravi', text: 'Lovely' }];
+    assert.deepEqual((await rv.json()).customReviews, want);
+    assert.deepEqual(JSON.parse(fs.readFileSync(s.catalogFile, 'utf8')).customReviews, want);
+
     // The shop picks the change up by itself.
     await new Promise((r) => { setTimeout(r, 2100); });
     const pub = await (await s.request('GET', '/api/catalog')).json();
+    assert.deepEqual(pub.customReviews.map((r) => r.name), ['Meera K.', 'Ravi']);
     assert.equal(pub.products.find((x) => x.id === 'berry-besties').price, 249);
     assert.ok(pub.products.some((x) => x.id === 'tiny-turtle'));
 

@@ -164,7 +164,7 @@ export function createInsights({ raw, catalog, presence }) {
     const label = (page) => {
       const m = /^\/product\/([a-z0-9-]+)$/.exec(page);
       if (m) return productName(m[1]) ? `Product: ${productName(m[1])}` : 'Product page';
-      return { '/': 'Home', '/shop': 'Shop', '/keychains': 'Keychains', '/floral-collection': 'Floral Collection', '/cute-characters': 'Cute Characters', '/wishlist': 'Wishlist', '/checkout': 'Checkout', '/account': 'Account', '/order': 'Order confirmation', '/our-story': 'Our Story', '/contact': 'Contact', '/shipping': 'Shipping info', '/returns': 'Returns', '/faqs': 'FAQs', '/privacy': 'Privacy', '/terms': 'Terms' }[page] || 'Other page';
+      return { '/': 'Home', '/shop': 'Shop', '/keychains': 'Keychains', '/floral-collection': 'Floral Collection', '/cute-characters': 'Cute Characters', '/wishlist': 'Wishlist', '/checkout': 'Checkout', '/account': 'Account', '/order': 'Order confirmation', '/our-story': 'Our Story', '/custom-orders': 'Custom Orders','/contact': 'Contact', '/shipping': 'Shipping info', '/returns': 'Returns', '/faqs': 'FAQs', '/privacy': 'Privacy', '/terms': 'Terms' }[page] || 'Other page';
     };
     const pages = new Map();
     for (const v of online) pages.set(v.page, (pages.get(v.page) || 0) + 1);

@@ -120,7 +120,8 @@ a:hover > .link .i, .link:hover .i { transform: translateX(4px); }
 .nav-actions { display: flex; align-items: center; }
 .hide-sm { display: none; }
 @media (min-width: 480px) { .hide-sm { display: inline-grid; } }
-@media (min-width: 1080px) {
+/* 7 links need about 1180px; narrower screens use the menu button so nothing is pushed off the edge. */
+@media (min-width: 1180px) {
   .nav-toggle { display: none; }
   .nav-links { display: flex; }
   .nav .logo { margin-right: clamp(16px, 3vw, 48px); }
@@ -532,6 +533,30 @@ details li { margin-bottom: 4px; }
 .category-chips { justify-content: center; flex-wrap: wrap; overflow: visible; margin: 0 auto clamp(18px, 3vw, 28px); }
 .shop > .category-chips { justify-content: flex-start; margin-bottom: 14px; }
 .home-products > .center { margin-top: clamp(22px, 4vw, 40px); }
+
+/* Custom orders: a quiet band on the home page, plus the /custom-orders page. */
+.custom-band-wrap { padding-block: clamp(8px, 2vw, 20px); }
+.custom-band { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; align-items: center; padding: 20px 22px; border: 1px dashed var(--line-strong); border-radius: var(--r); background: var(--card); color: inherit; text-decoration: none; transition: box-shadow .3s ease, border-color .3s ease; }
+.custom-band:hover { box-shadow: var(--shadow); border-color: var(--cocoa); }
+.custom-band .why-icon { margin: 0; width: 52px; height: 52px; background: var(--butter); }
+.custom-band-text { display: grid; gap: 2px; }
+.custom-band-text .script { margin: 0; }
+.custom-band-text strong { font-size: 1.12rem; }
+.custom-band-text .muted { font-size: .92rem; }
+.custom-band .link { grid-column: 2; justify-self: start; }
+@media (min-width: 720px) { .custom-band { grid-template-columns: auto 1fr auto; padding: 22px 30px; } .custom-band .link { grid-column: 3; } }
+.custom-steps { display: grid; gap: 16px; margin: 0 0 clamp(28px, 4vw, 44px); padding: 0; list-style: none; }
+.custom-steps h2 { font-size: 1.1rem; margin-bottom: 4px; }
+@media (min-width: 820px) { .custom-steps { grid-template-columns: repeat(3, 1fr); gap: 22px; } }
+.custom-ask { max-width: 640px; margin: 0 auto; padding: clamp(22px, 4vw, 34px); text-align: center; border-radius: var(--r-lg); background: var(--cream-deep); }
+.custom-ask .script { margin: 0; }
+.custom-msg { margin: .2em 0 .9em; font-size: clamp(1.15rem, 2.4vw, 1.4rem); font-weight: 600; }
+.custom-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-bottom: 10px; }
+.custom-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+@media (min-width: 720px) { .custom-grid { grid-template-columns: repeat(4, 1fr); gap: 16px; } }
+.pdp-custom { margin-top: 16px; }
+.custom-how { scroll-margin-top: 84px; outline: none; } /* clear of the sticky header when jumped to */
+.custom-reviews .review figcaption .muted { font-weight: 400; }
 
 /* Phones: a compact hero without the photo collage, so the first products appear on the first screen. */
 @media (max-width: 599px) {

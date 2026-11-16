@@ -38,7 +38,7 @@ const MIME = {
 const APP_ROUTES = [
   /^\/$/, /^\/shop$/, /^\/product\/[a-z0-9-]{1,60}$/, /^\/wishlist$/, /^\/checkout$/,
   /^\/order\/[A-Za-z0-9_-]{43}$/, /^\/account$/, /^\/our-story$/, /^\/contact$/,
-  /^\/shipping$/, /^\/returns$/, /^\/faqs$/, /^\/privacy$/, /^\/terms$/,
+  /^\/shipping$/, /^\/returns$/, /^\/faqs$/, /^\/privacy$/, /^\/terms$/, /^\/custom-orders$/,
   // Category pages - must match CATEGORIES in public/js/lib.js.
   /^\/keychains$/, /^\/floral-collection$/, /^\/cute-characters$/,
 ];
