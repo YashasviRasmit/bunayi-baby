@@ -60,6 +60,7 @@ main { max-width: 1040px; margin: 0 auto; padding: 16px 16px 64px; }
 .notice { border-radius: 12px; padding: 10px 14px; margin: 0 0 16px; background: var(--sage); }
 .notice-error { background: var(--blush); color: var(--berry-deep); font-weight: 600; }
 .notice-warn { background: var(--butter); }
+.ok-msg { color: #2f6b3a; font-weight: 600; }
 #flash { position: sticky; top: 64px; z-index: 4; box-shadow: var(--shadow); }
 
 .btn {

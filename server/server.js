@@ -13,6 +13,10 @@ import { openDb } from './lib/db.js';
 import { createRazorpay } from './lib/razorpay.js';
 import { createStock, OutOfStockError } from './lib/stock.js';
 import { createMailer, createSmtpSender } from './lib/mail.js';
+import { createFileLog, createAlerts, createBackupSchedule } from './lib/ops.js';
+import { createAnalytics } from './lib/analytics.js';
+import { pageMeta, sitemapXml, robotsTxt } from './lib/seo.js';
+import { backupShop } from './tools/backup.js';
 import { createRateLimiter, createRedisRateLimiter } from './lib/ratelimit.js';
 import { openRedis, isPlainRemoteRedis } from './lib/redis.js';
 import { createGoogleVerifier, createSessions, createCookieJar } from './lib/auth.js';
@@ -63,7 +67,9 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 export function createApp(overrides = {}) {
   const config = { ...baseConfig, ...overrides.config };
-  const log = overrides.log || console;
+  // Log lines go to the console AND to one file per day in <data>/logs (tests pass a quiet logger instead).
+  const log = overrides.log || createFileLog({ dir: config.logKeepDays ? config.logDir : null, keepDays: config.logKeepDays });
+  const startedAt = Date.now();
   const catalog = createCatalog({ catalogFile: config.catalogFile, publicDir: config.publicDir, log });
   const db = openDb(config.dbFile);
   const razorpay = config.razorpay ? createRazorpay(config.razorpay, overrides.fetch) : null;
@@ -76,6 +82,18 @@ export function createApp(overrides = {}) {
     send: mailSend, from: config.mail?.from || 'Bunayi Baby <orders@example.com>', publicOrigin: config.publicOrigin,
     getStore: () => catalog.get().store, log, now: overrides.now,
   });
+  // Problem alerts to the owner (ADMIN_EMAIL), at most one email an hour; every logged error triggers one.
+  const alerts = createAlerts({
+    send: config.alertEmails !== false ? mailSend : null, from: config.mail?.from || '', to: config.admin?.email || '', log: console, now: overrides.now,
+  });
+  log.onError?.((message) => alerts.notify(message));
+  // Automatic backups (started only when the site is run directly; see the end of this file).
+  const backups = createBackupSchedule({
+    everyHours: config.backupEveryHours ?? 0, dir: config.backupDir, log, alerts, now: overrides.now,
+    backup: () => backupShop({ dbFile: config.dbFile, catalogFile: config.catalogFile, toDir: config.backupDir, keep: config.backupKeep ?? 14 }),
+  });
+  // Visitor statistics for the Dashboard: daily totals only (see server/lib/analytics.js).
+  const analytics = createAnalytics(db.raw, { now: overrides.now, log });
   // Rate limits: in Redis when REDIS_URL is set (shared by every server process, kept across
   // restarts), otherwise in this process's memory. The Redis limiter falls back to memory by itself.
   const memoryHit = createRateLimiter();
@@ -249,6 +267,39 @@ export function createApp(overrides = {}) {
     log.info(`[orders] ${order.ref} paid${via ? ` (${via})` : ''}`);
     try { stock.confirmPaid(order.id); } catch (err) { log.error(`[stock] ${order.ref}: ${err.message}`); }
     mail.queue(order.id, 'confirmation');
+  }
+
+  /** Is the database answering? (A failing disk or a locked file shows up here.) */
+  function databaseOk() {
+    try { return db.raw.prepare('SELECT 1 AS ok').get().ok === 1; } catch { return false; }
+  }
+
+  /** Details for the admin Dashboard's "Site health" card. Never includes secrets. */
+  function health() {
+    const lastBackup = backups.lastBackupAt();
+    let emailProblems = 0;
+    let emailsWaiting = 0;
+    try {
+      emailProblems = db.raw.prepare('SELECT COUNT(*) AS n FROM email_outbox WHERE sent_at IS NULL AND attempts >= 6').get().n;
+      emailsWaiting = db.raw.prepare('SELECT COUNT(*) AS n FROM email_outbox WHERE sent_at IS NULL AND attempts < 6').get().n;
+    } catch { /* table missing: no emails yet */ }
+    return {
+      ok: databaseOk(),
+      startedAt: new Date(startedAt).toISOString(),
+      uptimeHours: Math.round((Date.now() - startedAt) / 360_000) / 10,
+      checkout: checkoutInfo().mode,
+      emails: { on: mail.enabled, waiting: emailsWaiting, gaveUp: emailProblems },
+      alerts: { on: alerts.enabled },
+      backups: {
+        everyHours: backups.everyHours,
+        last: lastBackup ? new Date(lastBackup).toISOString() : '',
+        ageHours: lastBackup ? Math.round((Date.now() - lastBackup) / 360_000) / 10 : null,
+        lastError: backups.lastError(),
+      },
+      errors: { last24h: log.errorsSince ? log.errorsSince(86_400_000) : null, recent: log.recentErrors ? log.recentErrors(10) : [] },
+      rateLimits: hit.backend(),
+      node: process.version,
+    };
   }
 
   const maskEmail = (e) => e.replace(/^(.).*(@.*)$/, '$1•••$2');
@@ -515,11 +566,14 @@ export function createApp(overrides = {}) {
     return `<link rel="preload" as="image" href="${attr(large)}" imagesrcset="${attr(srcset)}" imagesizes="${HERO_SIZES}" ${media} fetchpriority="high">`;
   }
 
-  function indexPage(indexFile, stat, isHome) {
+  function indexPage(indexFile, stat, pathname, known) {
+    const isHome = pathname === '/';
     const pub = publicCatalog();
     const data = JSON.stringify(pub).replace(/</g, LT);
     const key = `${stat.mtimeMs}|${assets ? assets.js + assets.css : ''}|${sha256(data)}`;
-    const slot = isHome ? 'home' : 'other';
+    // One cached copy per known page (each has its own title and description); unknown pages share one.
+    // Private order links all share one copy (their secret part must not become a cache key).
+    const slot = !known ? '*not-found*' : pathname.startsWith('/order/') ? '/order/*' : pathname;
     let page = pages.get(slot);
     if (!page || page.key !== key) {
       let source = fs.readFileSync(indexFile, 'utf8');
@@ -530,9 +584,17 @@ export function createApp(overrides = {}) {
           ? source.replace('<link rel="stylesheet" href="/css/styles.css">', () => `<style>${assets.cssText}</style>`)
           : source.replace('/css/styles.css', () => assets.css);
       }
-      const boot = `${isHome ? heroPreload(pub) : ''}<script type="application/json" id="boot-data">${data}</script>`;
+      const meta = pageMeta({ pathname: known ? pathname : '', catalog: pub, origin: config.publicOrigin });
+      source = source
+        .replace(/<title>[^<]*<\/title>/, () => `<title>${meta.title}</title>`)
+        .replace(/<meta name="description" content="[^"]*">/, () => `<meta name="description" content="${meta.description}">`)
+        .replace(/<meta property="og:title" content="[^"]*">/, () => `<meta property="og:title" content="${meta.title}">`)
+        .replace(/<meta property="og:description" content="[^"]*">/, () => `<meta property="og:description" content="${meta.description}">`)
+        .replace(/<meta property="og:type" content="[^"]*">/, () => `<meta property="og:type" content="${meta.type}">`);
+      const boot = `${meta.head}${isHome ? heroPreload(pub) : ''}<script type="application/json" id="boot-data">${data}</script>`;
       const html = Buffer.from(source.replace('<!--BOOT-->', () => boot));
       page = { key, html, etag: `"${sha256(html).slice(0, 20)}"` };
+      if (pages.size > 600) pages.clear(); // products come and go: never let this grow without limit
       pages.set(slot, page);
     }
     return { ...page, slot };
@@ -559,7 +621,7 @@ export function createApp(overrides = {}) {
     const known = plain && (APP_ROUTES.some((re) => re.test(pathname)) || accounts.appRoutes.some((re) => re.test(pathname)));
     const stat = await fs.promises.stat(indexFile);
     const extra = !known || PRIVATE_ROUTE.test(pathname) ? { 'X-Robots-Tag': 'noindex' } : {};
-    const p = indexPage(indexFile, stat, pathname === '/');
+    const p = indexPage(indexFile, stat, pathname, known);
     return sendPacked(req, res, known ? 200 : 404, { key: `page:${p.slot}`, version: p.etag, getRaw: () => p.html, type: MIME['.html'], etag: p.etag, cache: 'no-cache', extra });
   }
 
@@ -570,7 +632,16 @@ export function createApp(overrides = {}) {
     const pathname = rawUrl.split(/[?#]/, 1)[0];
     try {
       if (pathname.startsWith('/api/')) return await api(req, res, pathname);
-      if (pathname === '/healthz') return sendText(res, 200, 'ok', { 'Cache-Control': 'no-store' });
+      // For uptime monitors: 200 "ok" only when the database answers, otherwise 503.
+      if (pathname === '/healthz') return databaseOk() ? sendText(res, 200, 'ok', { 'Cache-Control': 'no-store' }) : sendText(res, 503, 'unhealthy', { 'Cache-Control': 'no-store' });
+      if ((pathname === '/sitemap.xml' || pathname === '/robots.txt') && (req.method === 'GET' || req.method === 'HEAD')) {
+        const body = pathname === '/robots.txt'
+          ? robotsTxt(fs.readFileSync(path.join(config.publicDir, 'robots.txt'), 'utf8'), config.publicOrigin)
+          : config.publicOrigin ? sitemapXml({ catalog: publicCatalog(), origin: config.publicOrigin }) : null;
+        if (body === null) return sendText(res, 404, 'Set PUBLIC_ORIGIN to your live address to get a sitemap.');
+        const version = sha256(body);
+        return sendPacked(req, res, 200, { key: `seo:${pathname}`, version, getRaw: () => Buffer.from(body), type: pathname === '/robots.txt' ? MIME['.txt'] : 'application/xml; charset=utf-8', etag: `"${version.slice(0, 20)}"`, cache: 'public, max-age=3600' });
+      }
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'Method not allowed', { Allow: 'GET, HEAD' });
       if ((pathname === '/admin' || pathname.startsWith('/admin/')) && await admin.handlePage(req, res, pathname)) return;
       return await serveStatic(req, res, pathname, /\?v=[a-z0-9]{1,16}$/.test(rawUrl));
@@ -590,7 +661,7 @@ export function createApp(overrides = {}) {
   // ---------- Customer accounts + admin modules (see server/routes/*.js) ----------
   const sessions = createSessions(db.raw);
   const moduleCtx = Object.freeze({
-    config, db, catalog, log, sessions, stock, mail,
+    config, db, catalog, log, sessions, stock, mail, analytics, health,
     cookies: createCookieJar({ isProd: config.isProd }),
     presence: createPresence(), // live visitors (memory only), see server/lib/presence.js
     verifyGoogle: createGoogleVerifier({ clientId: config.googleClientId, fetchImpl: overrides.fetch }),
@@ -610,6 +681,8 @@ export function createApp(overrides = {}) {
   server.maxHeadersCount = 60;
   server.on('close', () => {
     mail.stop();
+    analytics.stop(); // saves visitor counts still waiting in memory
+    backups.stop();
     try { db.close(); } catch { /* already closed */ }
     redis?.close().catch(() => { /* already closed */ });
   });
@@ -631,7 +704,7 @@ export function createApp(overrides = {}) {
       }
     } catch { /* keep the linked stylesheet */ }
   }
-  return { server, config, db, stock, mail, checkoutInfo, setAssets, redisReady, closeRedis, rateLimitBackend };
+  return { server, config, db, stock, mail, log, alerts, backups, analytics, health, checkoutInfo, setAssets, redisReady, closeRedis, rateLimitBackend };
 }
 
 // Start only when run directly (node server/server.js), not when imported by tests.
@@ -643,8 +716,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const p of problems) console.error(`  - ${p}`);
     process.exit(1);
   }
-  const { server, config, checkoutInfo, setAssets, mail } = createApp();
+  const { server, config, checkoutInfo, setAssets, mail, log, alerts, backups } = createApp();
   mail.start(); // retries waiting order emails once a minute
+  backups.start(); // automatic backups (BACKUP_EVERY_HOURS, default every 24 hours)
+  setInterval(() => { alerts.flushDue(); }, 5 * 60_000).unref(); // sends held-back problem alerts
+
+  // Unexpected failures. A promise that failed with nobody listening: log it (and alert the owner) and
+  // keep serving - it affected one request at most. An exception nobody caught: the program may now be
+  // in an unknown state, so log it, finish the requests in progress, and stop. The hosting service (or
+  // `npm run serve` on this computer) starts the site again within seconds.
+  process.on('unhandledRejection', (reason) => { log.error('[server] unhandled promise rejection:', reason instanceof Error ? reason : String(reason)); });
+  process.on('uncaughtException', (err) => {
+    log.error('[server] crashed with an unexpected error - stopping so it can be restarted cleanly:', err);
+    const force = setTimeout(() => process.exit(1), 5000);
+    force.unref();
+    Promise.resolve(alerts.flush()).finally(() => server.close(() => { Promise.resolve(log.close?.()).finally(() => process.exit(1)); }));
+  });
   // Minify + bundle the JS and CSS, and convert any new photos to WebP, before opening the doors.
   setAssets(await buildAssets({ publicDir: config.publicDir }));
   await watchPhotos({ root: ROOT, publicDir: config.publicDir });
@@ -661,7 +748,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`Order emails: ${mail.enabled ? `on (sent through ${config.mail.host})` : config.mail ? 'off (EMAILS_ENABLED is off)' : 'off (set SMTP_HOST, SMTP_USER and SMTP_PASS in .env to turn them on)'}`);
     console.log(`Rate limits: ${config.redisUrl ? 'shared in Redis (this server\'s memory is used while Redis is unreachable)' : 'kept in this server\'s memory (set REDIS_URL to share them via Redis)'}`);
   });
-  const stop = () => server.close(() => process.exit(0));
+  // Ctrl + C or the host stopping the site: finish the requests in progress, then close the log file.
+  const stop = () => server.close(() => { Promise.resolve(log.close?.()).finally(() => process.exit(0)); });
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 }

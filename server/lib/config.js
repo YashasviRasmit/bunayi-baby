@@ -111,6 +111,14 @@ if (!Number.isInteger(stockHoldMinutes) || stockHoldMinutes < 5 || stockHoldMinu
 
 const dataDir = env.DATA_DIR ? path.resolve(env.DATA_DIR) : path.join(ROOT, 'data');
 
+/** A whole number setting within [min, max]; empty = `fallback`. */
+function wholeNumber(name, value, fallback, min, max) {
+  if (value === undefined || String(value).trim() === '') return fallback;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} must be a whole number from ${min} to ${max}.`);
+  return n;
+}
+
 export const config = Object.freeze({
   port,
   host: env.HOST || '127.0.0.1',
@@ -134,4 +142,13 @@ export const config = Object.freeze({
   catalogFile: path.join(dataDir, 'catalog.json'),
   dbFile: path.join(dataDir, 'bunayi.db'),
   publicDir: path.join(ROOT, 'public'),
+  // Automatic backups while the site runs: every N hours (0 = off), keeping the newest BACKUP_KEEP.
+  backupEveryHours: wholeNumber('BACKUP_EVERY_HOURS', env.BACKUP_EVERY_HOURS, 24, 0, 720),
+  backupKeep: wholeNumber('BACKUP_KEEP', env.BACKUP_KEEP, 14, 1, 1000),
+  backupDir: env.BACKUP_DIR ? path.resolve(env.BACKUP_DIR) : path.join(dataDir, 'backups'),
+  // Log files: one per day in <data>/logs, newest LOG_KEEP_DAYS kept (0 = console only, no files).
+  logKeepDays: wholeNumber('LOG_KEEP_DAYS', env.LOG_KEEP_DAYS, 30, 0, 3650),
+  logDir: path.join(dataDir, 'logs'),
+  // ALERT_EMAILS=off: no problem alerts to ADMIN_EMAIL (they need the order-email settings too).
+  alertEmails: readSwitch('ALERT_EMAILS', env.ALERT_EMAILS, true),
 });

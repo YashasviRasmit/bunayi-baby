@@ -39,6 +39,7 @@ const DATA_ROUTES = [
   ['GET', '/api/admin/insights'],
   ['GET', '/api/admin/insights?days=0'],
   ['GET', '/api/admin/live'],
+  ['GET', '/api/admin/health'],
   ['GET', '/api/admin/no-such-route'],
 ];
 

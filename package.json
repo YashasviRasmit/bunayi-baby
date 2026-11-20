@@ -13,7 +13,12 @@
     "test": "node --test \"test/*.test.js\"",
     "orders": "node server/tools/orders.js",
     "admin-setup": "node server/tools/admin-setup.js",
-    "backup": "node server/tools/backup.js"
+    "backup": "node server/tools/backup.js",
+    "serve": "node server/tools/serve.js",
+    "check": "node server/tools/check.js",
+    "loadtest": "node server/tools/loadtest.js",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=server/** --test-coverage-include=public/js/shared/** --test-coverage-exclude=server/tools/serve.js --test-coverage-exclude=server/tools/loadtest.js --test-coverage-exclude=server/tools/check.js --test-coverage-lines=90 --test-coverage-branches=80 --test-coverage-functions=85 \"test/*.test.js\"",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@redis/client": "6.3.1",
@@ -21,5 +26,9 @@
     "nodemailer": "10.6.0",
     "qrcode": "^1.5.4",
     "sharp": "^0.35.5"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.65.0"
   }
 }

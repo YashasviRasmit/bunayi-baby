@@ -483,11 +483,19 @@ export function createAdminModule(ctx) {
     const raw = url(req).searchParams.get('days') ?? '30';
     const days = Number(raw);
     if (!/^\d{1,3}$/.test(raw) || !PERIODS.includes(days)) throw new HttpError(400, 'BAD_REQUEST', 'Unknown period.');
-    sendJson(res, 200, insightsSource.insights(days));
+    // Visitor statistics (daily totals) ride along with the sales figures for the same period.
+    const t = ctx.analytics ? ctx.analytics.summary(days) : null;
+    const traffic = t && { ...t, pages: t.pages.map((p) => ({ ...p, label: insightsSource.pageLabel(p.page) })) };
+    sendJson(res, 200, { ...insightsSource.insights(days), traffic });
   }
 
   function live(req, res) {
     sendJson(res, 200, insightsSource.live());
+  }
+
+  /** Site health for the Dashboard: database, backups, emails, recent errors (never secrets). */
+  function healthReport(req, res) {
+    sendJson(res, 200, ctx.health ? ctx.health() : { ok: true });
   }
 
   function me(req, res, s) {
@@ -527,6 +535,7 @@ export function createAdminModule(ctx) {
     ['GET', /^\/api\/admin\/subscribers\.csv$/, (req, res, s) => subscribersCsv(req, res, s)],
     ['GET', /^\/api\/admin\/activity$/, (req, res) => activity(req, res)],
     ['GET', /^\/api\/admin\/insights$/, (req, res) => insights(req, res)],
+    ['GET', /^\/api\/admin\/health$/, (req, res) => healthReport(req, res)],
     // passive: the live panel refreshes itself, so it must not count as the admin being active.
     ['GET', /^\/api\/admin\/live$/, (req, res) => live(req, res), { passive: true }],
   ];

@@ -11,6 +11,8 @@
 // server, then keep the customer signed in with our own random session cookie (only its hash is
 // stored). Every query below is parameterised and scoped to the signed-in customer's own id/email.
 import { MAX_CART_LINES } from '../../public/js/shared/rules.js';
+import { cleanPage } from '../lib/presence.js';
+import { cleanSource } from '../lib/analytics.js';
 
 const COOKIE = 'bb_sid';
 const DAY_MS = 24 * 60 * 60_000;
@@ -349,6 +351,9 @@ export function createAccountModule(ctx) {
       const s = token ? sessions.get(token, 'customer') : null; // no idleMs: does not keep a session alive
       const id = s ? Number(s.subject) : null;
       presence.ping(body.visitor, { page: body.page, customerId: Number.isSafeInteger(id) && id > 0 ? id : null });
+      // Daily totals for the Dashboard's visitor statistics (no visitor id or address is stored).
+      const ownHost = config.publicOrigin ? new URL(config.publicOrigin).hostname : String(req.headers.host || '').replace(/:\d+$/, '');
+      ctx.analytics?.record(body.visitor, cleanPage(body.page), cleanSource(body.source, ownHost));
     }
     res.writeHead(204, { 'Cache-Control': 'no-store' });
     res.end();

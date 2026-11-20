@@ -91,5 +91,38 @@ jobs:
       - name: Install exactly the locked dependencies
         run: npm ci
 
-      - name: Run the tests with rate limits in Redis
-        run: npm test
+      # Here every test runs (Redis ones included), so this is where coverage is measured and enforced:
+      # the run fails if fewer than 90% of lines, 80% of branches or 85% of functions are tested.
+      - name: Run the tests with rate limits in Redis, and check test coverage
+        run: npm run test:coverage
+
+  e2e:
+    name: Browser tests (Chromium, Firefox, WebKit/iPhone)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up Node.js 24.x
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24.x'
+          cache: npm
+
+      - name: Install exactly the locked dependencies
+        run: npm ci
+
+      - name: Install the test browsers
+        run: npx playwright install --with-deps chromium firefox webkit
+
+      - name: Click through the shop in real browsers (incl. accessibility checks)
+        run: npm run test:e2e
+
+      - name: Keep the report when something failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 14
