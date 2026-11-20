@@ -74,7 +74,7 @@ export const api = {
   get: (url) => request('GET', url),
   post: (url, body) => request('POST', url, body),
   put: (url, body, opts) => request('PUT', url, body, opts),
-  del: (url) => request('DELETE', url),
+  del: (url, body) => request('DELETE', url, body),
 };
 
 // ---------- Local storage (never trusted: always re-validated against the catalogue) ----------
@@ -85,6 +85,21 @@ const writeStore = (key, value) => { try { localStorage.setItem(key, JSON.string
 const CART_KEY = 'bunayi.cart.v1';
 const WISH_KEY = 'bunayi.wishlist.v1';
 export const MAX_WISHLIST = 200; // same limit as the server (server/routes/account.js)
+
+// ---------- The last order started on this device ----------
+// Kept so a customer who lost signal right after paying can find the order again (and is not asked to
+// pay twice). Only the order number and its private link, for 3 days.
+const LAST_ORDER_KEY = 'bunayi.lastOrder.v1';
+const LAST_ORDER_MS = 3 * 24 * 60 * 60 * 1000;
+export const lastOrder = {
+  remember: (ref, token) => writeStore(LAST_ORDER_KEY, { ref, token, at: Date.now() }),
+  get() {
+    const o = readStore(LAST_ORDER_KEY, null);
+    const ok = o && typeof o.ref === 'string' && /^[A-Za-z0-9_-]{43}$/.test(o.token || '') && Date.now() - o.at < LAST_ORDER_MS;
+    return ok ? o : null;
+  },
+  forget: () => { try { localStorage.removeItem(LAST_ORDER_KEY); } catch { /* ignore */ } },
+};
 
 // ---------- Customer account (filled in by account.js; read by any view) ----------
 // known: the server has answered; loginAvailable: Google sign-in is switched on; customer: { name, email } or null.

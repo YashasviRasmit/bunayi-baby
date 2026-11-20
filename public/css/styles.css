@@ -102,6 +102,9 @@ a:hover > .link .i, .link:hover .i { transform: translateX(4px); }
 .count.bump { animation: bump .45s ease; }
 .badge { position: absolute; left: 12px; top: 12px; z-index: 2; padding: 4px 12px; border-radius: 999px; background: var(--butter); color: var(--ink); font-size: .74rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .notice { padding: 14px 18px; border-radius: var(--r-sm); background: var(--butter); border: 1px dashed var(--line-strong); font-size: .95rem; }
+.notice-ok { background: #e3eedb; }
+.notice-ok p { margin: 0 0 8px; }
+.notice-ok p:last-child { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
 
 /* ---------- Announcement + header ---------- */
 .announce { background: var(--ink); color: var(--cream); text-align: center; font-size: .84rem; letter-spacing: .03em; padding: 8px var(--gutter); }
@@ -456,6 +459,10 @@ details li { margin-bottom: 4px; }
 .account-side .card-form h2 { margin: 0; }
 .account-side .card-form > p { margin: 0; }
 .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; }
+.danger-zone { padding: 16px 22px; border: 1px dashed var(--line-strong); border-radius: var(--r); }
+.danger-zone .small-h { margin: 0 0 4px; font-size: 1rem; }
+.danger-zone p { margin: 0 0 8px; }
+.danger-link { color: #a3333d; }
 .sync-note { padding: 18px 22px; border-radius: var(--r); background: var(--blush); }
 .sync-note p { margin: 0; }
 .sync-note .muted { color: var(--ink); }

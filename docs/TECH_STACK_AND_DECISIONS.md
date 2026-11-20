@@ -6,7 +6,7 @@ Version numbers come from `package.json` and `package-lock.json`.*
 *Updated 13-14 November 2026: after a security review, the protections table in section 5 now includes
 the start-up safety check, the hourly pause on wrong admin codes, the quieter admin status reply and
 the rate limiter's size cap. Rate limits can also be kept in Redis (optional; see the GitHub README).
-80 automated tests: 77 run on Windows; 2 more need a Redis and 1 checks Linux file permissions, and all of them run in the automatic GitHub test run.*
+83 automated tests: 80 run on Windows; 2 more need a Redis and 1 checks Linux file permissions, and all of them run in the automatic GitHub test run.*
 
 ---
 
@@ -63,8 +63,8 @@ the rate limiter's size cap. Rate limits can also be kept in Redis (optional; se
 | Shared rules | `public/js/shared/rules.js` | - | Address/email/phone checks, cart pricing, shipping calculation | The same file runs in the browser (instant feedback) and on the server (the real check) |
 | Admin page | Plain JavaScript (`public/admin/`) + server module (`server/routes/admin*.js`) | - | Orders, products & prices, shop settings, photos, newsletter list, activity log | Separate bundle, so shoppers never download admin code |
 | Styling | One hand-written stylesheet (`public/css/styles.css`) | - | The pastel design system | No CSS framework to load; it is small enough to be placed inside the page |
-| Fonts | Playfair Display, DM Sans, Fredoka, Caveat from `@fontsource-variable/*` | 5.3.0 each (dev only) | Brand typography, served from the site itself (`public/fonts/`) | Faster and more private than Google Fonts; trimmed to Latin characters |
-| Font trimming | `subset-font` | 2.9.0 (dev only) | Was used once to shrink the font files | About 40% smaller fonts (measured when they were trimmed). No script for it is kept in the project; see section 7 |
+| Fonts | Playfair Display, DM Sans, Fredoka, Caveat from the `@fontsource-variable/*` packages (5.3.0) | kept as files in `public/fonts/`; the packages were removed in the November 2026 security pass | Brand typography, served from the site itself (`public/fonts/`) | Faster and more private than Google Fonts; trimmed to Latin characters |
+| Font trimming | `subset-font` 2.9.0 (removed after use) | - | Was used once to shrink the font files | About 40% smaller fonts (measured when they were trimmed). No script for it is kept in the project; see section 7 |
 | Images | `sharp` | 0.35.5 | Converts photos to WebP at 1200 / 800 / 480 px, fixes rotation, strips metadata | Fast, reliable, the standard tool for this in Node |
 | Build / minify | `esbuild` | 0.28.2 | At every start, bundles and shrinks the JS and CSS into `public/dist/` with fingerprinted names | Very fast, one package, no separate build step to remember |
 | Compression | Node's built-in `zlib` (Brotli, gzip) | built in | Compresses text before sending it | Free speed; results are cached in memory |
@@ -72,7 +72,7 @@ the rate limiter's size cap. Rate limits can also be kept in Redis (optional; se
 | Sign-in | Google Identity Services ("Sign in with Google") + own token check (`server/lib/auth.js`) | Google-hosted script | Customer and admin sign-in | Customers already have Google accounts; no passwords to store; only a public client ID is needed |
 | Second factor (admin) | Authenticator codes (TOTP, standard RFC 6238) written in-house (`server/routes/admin-totp.js`) | built on `node:crypto` | 6-digit code from your phone for the admin page | Works with Google Authenticator, Microsoft Authenticator, Authy, 1Password |
 | QR code (setup) | `qrcode` | 1.5.4 | Shows the authenticator QR code in the terminal (`npm run admin-setup`) | Small, single-purpose |
-| Testing | Node's built-in test runner (`node --test`) | built in | 80 automated tests: security, orders, payments, stock, emails, sign-in, admin, photos, Redis rate limits, backups | No test framework to install |
+| Testing | Node's built-in test runner (`node --test`) | built in | 83 automated tests: security, orders, payments, stock, emails, sign-in, admin, photos, Redis rate limits, backups | No test framework to install |
 | Settings | `.env` file read by Node's built-in `process.loadEnvFile` (`server/lib/config.js`) | built in | Keys, admin email, mode switches | No extra package; wrong values stop the server at start instead of failing later |
 | Owner tools | `npm run orders`, `npm run admin-setup`, `npm run backup` (`server/tools/`) | - | List/show orders, change status, list subscribers; set up the authenticator; safe, checked database backups | Works even without the admin page |
 
@@ -263,7 +263,7 @@ test/                    automated tests
 | Orders blocked while `pricesFinal` is false | `server.js` `checkoutInfo` | Sales at placeholder prices |
 | Same validation in browser and server; text cleaned of invisible/control characters | `rules.js` | Bad or malicious input, hidden text-direction tricks |
 | Size limits on every request (16 KB JSON by default, 15 MB photos) and request timeouts | `server.js` `readBody`, `admin-photos.js` | Memory floods, slow-request attacks |
-| Rate limits per IP on every endpoint (e.g. 12 orders / 10 min, 8 order lookups / 15 min, 10 admin sign-ins / 15 min); the limiter never stores more than 100,000 entries | `ratelimit.js`, each handler | Guessing order numbers or codes, spam, running the server out of memory |
+| Rate limits per IP on every endpoint (e.g. 30 orders / 10 min (many customers can share one mobile-network address), 8 order lookups / 15 min, 10 admin sign-ins / 15 min); the limiter never stores more than 100,000 entries | `ratelimit.js`, each handler | Guessing order numbers or codes, spam, running the server out of memory |
 | Origin and `Sec-Fetch-Site` checks on every change request; admin cookie `SameSite=Strict` | `checkOrigin` in `server.js` | Cross-site request forgery (another site making your browser act) |
 | Idempotency keys + payload fingerprint | `createOrder` | Duplicate orders on retries |
 | 256-bit order links stored as hashes; order lookup needs ref + email, same error either way | `server.js` | Guessing other people's orders |
@@ -471,8 +471,8 @@ the rest are open.
    home-page runs scored 95-96; the other pages 98.)
 4. **Fonts are cached for a year with a hand-written version (`?v=1` in `public/index.html`).** If a
    font file is ever replaced, `?v=1` must be changed by hand or returning visitors keep the old font.
-5. **Font trimming is not repeatable:** `subset-font` is installed as a dev package, but no script
-   in the project uses it. If a font needs new characters (for example the rupee sign or Hindi
+5. **Font trimming is not repeatable:** `subset-font` was used once and then removed (fewer packages
+   to trust); no script in the project repeats it. If a font needs new characters (for example the rupee sign or Hindi
    text), the trimming has to be redone from scratch.
 6. **Rate limits are in memory** and need `TRUST_PROXY=true` behind a proxy (otherwise all visitors
    share one limit and could block each other). They also reset on restart.

@@ -13,6 +13,31 @@ const STATUS_LABEL = {
 };
 const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
+const isHeic = (f) => /^image\/hei[cf]/i.test(f.type) || /\.(heic|heif)$/i.test(f.name);
+
+/**
+ * iPhone photos: a HEIC file, or a photo too big to upload (48-megapixel shots can pass 15 MB), is turned
+ * into a JPEG of at most 3000 px here in the browser, the photo's rotation kept. Safari can read HEIC;
+ * where the browser cannot, null is returned and the person is told how to export it as JPG instead.
+ */
+async function prepareForUpload(f) {
+  if (PHOTO_TYPES.includes(f.type) && f.size <= MAX_PHOTO_BYTES) return f;
+  if (!isHeic(f) && !PHOTO_TYPES.includes(f.type)) return null;
+  try {
+    const bitmap = await createImageBitmap(f, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, 3000 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close?.();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+    if (!blob || blob.size > MAX_PHOTO_BYTES) return null;
+    return new File([blob], f.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+  } catch {
+    return null; // this browser cannot read the file
+  }
+}
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
@@ -543,7 +568,7 @@ function photoManager(productId) {
   const grid = h('div', { class: 'photos' });
   const status = h('p', { class: 'muted small', role: 'status', 'aria-live': 'polite' });
   const inputId = `photo-file-${productId}`;
-  const file = h('input', { type: 'file', accept: PHOTO_TYPES.join(','), multiple: true, class: 'visually-hidden', id: inputId });
+  const file = h('input', { type: 'file', accept: PHOTO_TYPES.join(','), multiple: true /* no HEIC here: then iPhone Safari converts to JPEG itself */, class: 'visually-hidden', id: inputId });
   const uploadLabel = h('label', { class: 'btn', for: inputId }, '+ Upload photos');
   const base = `/api/admin/products/${encodeURIComponent(productId)}/photos`;
 
@@ -580,10 +605,17 @@ function photoManager(productId) {
   file.addEventListener('change', async () => {
     const files = [...file.files];
     file.value = '';
-    for (const [n, f] of files.entries()) {
-      if (!PHOTO_TYPES.includes(f.type)) { fail(`"${f.name}" is not a JPG, PNG, WebP or AVIF photo. (iPhone HEIC photos: export them as JPG first.)`); continue; }
-      if (f.size > MAX_PHOTO_BYTES) { fail(`"${f.name}" is larger than 15 MB.`); continue; }
-      status.textContent = `Uploading ${n + 1} of ${files.length}: ${f.name}…`;
+    for (const [n, original] of files.entries()) {
+      status.textContent = `Preparing ${n + 1} of ${files.length}: ${original.name}…`;
+      const f = await prepareForUpload(original);
+      if (!f) {
+        fail(isHeic(original)
+          ? `"${original.name}" is an iPhone HEIC photo this browser cannot open. On the iPhone, upload it from Safari (it converts automatically), or set Settings > Camera > Formats > Most Compatible, or export it as JPG.`
+          : PHOTO_TYPES.includes(original.type) ? `"${original.name}" is larger than 15 MB and could not be made smaller here. Please export it at a smaller size.`
+            : `"${original.name}" is not a JPG, PNG, WebP or AVIF photo.`);
+        continue;
+      }
+      status.textContent = `Uploading ${n + 1} of ${files.length}: ${original.name}…`;
       try { drawGrid((await api('POST', base, undefined, { raw: f })).photos); } catch (err) { fail(`${f.name}: ${err.message}`); }
     }
     status.textContent = files.length ? 'Done. The shop shows new photos within a few seconds.' : '';

@@ -5,6 +5,11 @@ export const ORDER_STATUSES = ['pending_payment', 'requested', 'paid', 'confirme
 /** Tiny data layer. Every query is parameterised - no string-built SQL anywhere. */
 export function openDb(file) {
   const db = new DatabaseSync(file);
+  // secure_delete: deleted rows (e.g. a deleted customer account) are overwritten with zeros at once,
+  //   instead of lingering inside the database file until the space is reused.
+  // busy_timeout: if another program (npm run orders / backup) is writing, wait up to 5 s instead of failing.
+  // foreign_keys: links between tables are enforced.
+  db.exec('PRAGMA secure_delete = ON; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
   db.exec(`
     CREATE TABLE IF NOT EXISTS orders (
       id INTEGER PRIMARY KEY,
@@ -43,6 +48,14 @@ export function openDb(file) {
     db.exec('ALTER TABLE orders ADD COLUMN customer_id INTEGER');
   }
   db.exec('CREATE INDEX IF NOT EXISTS orders_customer ON orders (customer_id)');
+  // Extra private links to an order. When the same order is sent twice (a double tap, a retry on a bad
+  // connection) each answer carries its own link, and all of them keep working. Only hashes are stored.
+  db.exec(`CREATE TABLE IF NOT EXISTS order_links (
+    token_hash TEXT PRIMARY KEY,
+    order_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS order_links_order ON order_links (order_id)');
 
   const q = {
     insert: db.prepare(`INSERT INTO orders
@@ -53,8 +66,14 @@ export function openDb(file) {
     byToken: db.prepare('SELECT * FROM orders WHERE token_hash = ?'),
     byRef: db.prepare('SELECT * FROM orders WHERE ref = ?'),
     byRzp: db.prepare('SELECT * FROM orders WHERE razorpay_order_id = ?'),
-    setToken: db.prepare('UPDATE orders SET token_hash = ?, updated_at = ? WHERE id = ?'),
-    setRzp: db.prepare('UPDATE orders SET razorpay_order_id = ?, updated_at = ? WHERE id = ?'),
+    byLink: db.prepare('SELECT o.* FROM order_links l JOIN orders o ON o.id = l.order_id WHERE l.token_hash = ?'),
+    addLink: db.prepare('INSERT OR IGNORE INTO order_links (token_hash, order_id, created_at) VALUES (?, ?, ?)'),
+    // Keeps the newest 10 extra links per order.
+    pruneLinks: db.prepare(`DELETE FROM order_links WHERE order_id = ? AND token_hash NOT IN
+      (SELECT token_hash FROM order_links WHERE order_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 10)`),
+    // Only set once: a second payment can never be started for the same order.
+    setRzp: db.prepare('UPDATE orders SET razorpay_order_id = ?, updated_at = ? WHERE id = ? AND razorpay_order_id IS NULL'),
+    rzpOf: db.prepare('SELECT razorpay_order_id FROM orders WHERE id = ?'),
     // Only an order still waiting for payment can become paid - makes it idempotent.
     markPaid: db.prepare(`UPDATE orders SET status = 'paid', razorpay_payment_id = ?, updated_at = ?
       WHERE id = ? AND status = 'pending_payment'`),
@@ -75,11 +94,13 @@ export function openDb(file) {
       return q.byIdem.get(o.idemKey);
     },
     byIdem: (k) => q.byIdem.get(k),
-    byTokenHash: (h) => q.byToken.get(h),
+    byTokenHash: (h) => q.byToken.get(h) || q.byLink.get(h),
     byRef: (r) => q.byRef.get(r),
     byRazorpayOrder: (id) => q.byRzp.get(id),
-    setToken: (id, hash) => { q.setToken.run(hash, now(), id); },
-    setRazorpayOrder: (id, rzpId) => { q.setRzp.run(rzpId, now(), id); },
+    /** Adds another private link to an order (the earlier links keep working). */
+    addToken: (id, hash) => { q.addLink.run(hash, id, now()); q.pruneLinks.run(id, id); },
+    /** Stores the payment-gateway order once. Returns the one that is stored (ours or an earlier one). */
+    setRazorpayOrder: (id, rzpId) => { q.setRzp.run(rzpId, now(), id); return q.rzpOf.get(id)?.razorpay_order_id || null; },
     markPaid: (id, paymentId) => q.markPaid.run(paymentId, now(), id).changes > 0,
     setStatus: (ref, status) => q.setStatus.run(status, now(), ref).changes > 0,
     listOrders: (limit = 50) => q.list.all(limit),

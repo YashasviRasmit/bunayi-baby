@@ -1,6 +1,6 @@
 // Checkout page. The browser only collects details and shows totals; the server re-validates
 // everything and computes the real amount. No order is ever "confirmed" from this file alone.
-import { html, raw, mount, $, $$, state, cart, account, money, api, go, on, loadCatalog } from './lib.js';
+import { html, raw, mount, $, $$, state, cart, account, money, api, go, on, loadCatalog, lastOrder } from './lib.js';
 import { icon, art } from './art.js';
 import { media } from './ui.js';
 import { STATES, validateDetails } from './shared/rules.js';
@@ -86,6 +86,7 @@ export function checkoutView() {
       <form class="checkout-form" data-checkout novalidate>
         ${!open ? html`<p class="notice">We are putting the finishing touches on the shop, so online ordering is not open just yet. Please check back soon ♡</p>` : ''}
         ${co.mode === 'request' ? html`<p class="notice">No payment is taken on this website right now. Send your order request and we will contact you to confirm it and arrange payment.</p>` : ''}
+        <div data-last-order aria-live="polite"></div>
         <div class="account-hint" data-account-slot aria-live="polite"></div>
         <fieldset>
           <legend>Contact</legend>
@@ -184,6 +185,32 @@ export function checkoutView() {
 
     const finish = (token) => { forgetAttempt(); go(`/order/${token}`); cart.clear(); };
 
+    // Came back after losing signal during a payment? Show what happened to that order before
+    // the customer pays again.
+    (async () => {
+      const last = lastOrder.get();
+      if (!last) return;
+      let o;
+      try { o = await api.get(`/api/orders/${encodeURIComponent(last.token)}`); } catch (err) {
+        if (err.status === 404) lastOrder.forget();
+        return;
+      }
+      const slot = $('[data-last-order]', root);
+      if (!slot || !slot.isConnected) return;
+      if (o.status === 'cancelled') { lastOrder.forget(); return; }
+      const link = `/order/${last.token}`;
+      if (o.status === 'pending_payment') {
+        mount(slot, html`<p class="notice">You started paying for order <strong>${o.ref}</strong> earlier. If money already left your account, the order is confirmed by itself within a few minutes, so please <a href="${link}">check that order</a> before paying again.</p>`);
+        return;
+      }
+      mount(slot, html`
+        <div class="notice notice-ok">
+          <p><strong>Good news: order ${o.ref} went through</strong> (${o.status === 'requested' ? 'request received' : 'payment received'}). You do not need to pay for it again.</p>
+          <p><a class="btn btn-primary" href="${link}">View that order</a> <button type="button" class="link" data-clear-bag>Empty my bag</button></p>
+        </div>`);
+      $('[data-clear-bag]', slot).addEventListener('click', () => { cart.clear(); go('/shop'); });
+    })();
+
     async function pay(order, details) {
       try { await loadRazorpay(); } catch {
         msg.textContent = 'The payment window could not load. Nothing was charged. Please check your connection (or ad blocker) and try again.';
@@ -258,6 +285,7 @@ export function checkoutView() {
         }
       }
       // The order exists, so these details passed the server's checks: save them if asked to.
+      if (order) lastOrder.remember(order.ref, order.token);
       if (order && wantSave) saveAddress(v.values).catch(() => { /* saving is a convenience; the order is what matters */ });
       if (!order || !root.isConnected) return;
       if (order.status === 'paid' || order.mode === 'request') return finish(order.token);

@@ -95,10 +95,14 @@ test('live visitors: anonymous and signed-in visitors, names only for signed-in 
     live = await getJson(s, '/api/admin/live', admin);
     assert.deepEqual([live.total, live.signedIn], [2, 0]);
 
-    // Pings are rate limited per IP (120 a minute).
-    let last = 0;
-    for (let i = 0; i < 121; i += 1) last = (await ping({ visitor: VISITOR_A, page: '/' })).status;
-    assert.equal(last, 429);
+    // Pings are rate limited per IP (1,200 a minute: many shoppers can share one mobile-network address).
+    let statuses = [];
+    for (let batch = 0; batch < 1210; batch += 50) {
+      statuses = statuses.concat((await Promise.all(Array.from({ length: 50 }, () => ping({ visitor: VISITOR_A, page: '/' })))).map((r) => r.status));
+    }
+    const allowed = statuses.filter((x) => x === 204).length;
+    assert.ok(allowed >= 1190 && allowed < 1200, `about 1,200 allowed in a minute (earlier pings in this test count too), got ${allowed}`);
+    assert.equal(statuses.at(-1), 429);
   } finally { await s.stop(); }
 });
 

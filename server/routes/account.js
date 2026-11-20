@@ -82,6 +82,12 @@ export function createAccountModule(ctx) {
     putLists: raw.prepare(`INSERT INTO customer_lists (customer_id, cart_json, wishlist_json, updated_at) VALUES (?, ?, ?, ?)
       ON CONFLICT (customer_id) DO UPDATE SET cart_json = excluded.cart_json, wishlist_json = excluded.wishlist_json, updated_at = excluded.updated_at`),
     activity: raw.prepare('INSERT INTO customer_activity (at, event, customer_id, ip, reason) VALUES (?, ?, ?, ?, ?)'),
+    // Deleting an account: the customer's own rows go; orders stay (the shop must keep its sales records)
+    // but are no longer linked to the account.
+    deleteLists: raw.prepare('DELETE FROM customer_lists WHERE customer_id = ?'),
+    deleteCustomer: raw.prepare('DELETE FROM customers WHERE id = ?'),
+    unlinkOrders: raw.prepare('UPDATE orders SET customer_id = NULL WHERE customer_id = ?'),
+    forgetActivity: raw.prepare('DELETE FROM customer_activity WHERE customer_id = ?'),
     activityPrune: raw.prepare('DELETE FROM customer_activity WHERE id <= (SELECT MAX(id) FROM customer_activity) - ?'),
   };
 
@@ -284,6 +290,33 @@ export function createAccountModule(ctx) {
     sendJson(res, 200, { address: null });
   }
 
+  /**
+   * DELETE /api/account/me {confirm: "DELETE"} - removes the account: Google link, name, email, saved
+   * address, synced bag and wishlist, sign-in history and every session on every device.
+   * Orders are kept as the shop's sales records (unlinked from the account).
+   */
+  async function deleteAccount(req, res) {
+    await limit(req, 'account-write', 120, 60_000);
+    const c = requireCustomer(req);
+    const body = await readJson(req, 512);
+    if (body.confirm !== 'DELETE') throw new HttpError(400, 'CONFIRM_NEEDED', 'Please confirm that you want to delete your account.');
+    raw.exec('BEGIN IMMEDIATE');
+    try {
+      q.unlinkOrders.run(c.id);
+      q.deleteLists.run(c.id);
+      q.forgetActivity.run(c.id);
+      q.deleteCustomer.run(c.id);
+      raw.exec('COMMIT');
+    } catch (err) {
+      try { raw.exec('ROLLBACK'); } catch { /* nothing to undo */ }
+      throw err;
+    }
+    sessions.destroyAllFor('customer', c.id); // signed out everywhere
+    cookies.clear(res, COOKIE, { sameSite: 'Lax' });
+    log.info(`[account] customer ${c.id} deleted their account`);
+    sendJson(res, 200, { ok: true });
+  }
+
   function getLists(req, res) {
     const c = requireCustomer(req);
     sendJson(res, 200, readLists(c.id));
@@ -308,7 +341,7 @@ export function createAccountModule(ctx) {
    */
   async function ping(req, res) {
     // Generous: many shoppers can share one internet address (mobile networks, offices).
-    await limit(req, 'presence', 120, 60_000);
+    await limit(req, 'presence', 1200, 60_000); // ~600 open tabs on one address (each pings twice a minute)
     const body = await readJson(req, 512);
     if (body.leaving === true) presence.leave(body.visitor);
     else {
@@ -331,6 +364,7 @@ export function createAccountModule(ctx) {
     ['DELETE /api/account/address', deleteAddress],
     ['GET /api/account/lists', getLists],
     ['PUT /api/account/lists', putLists],
+    ['DELETE /api/account/me', deleteAccount],
   ]);
 
   return {

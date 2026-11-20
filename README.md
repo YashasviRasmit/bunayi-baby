@@ -244,9 +244,38 @@ orders, customer accounts and sign-ups the backup contains.
 - [ ] Host on a service that runs Node.js with **HTTPS** and a **persistent disk** for the `data/` folder.
 - [ ] `.env` on the host: `NODE_ENV=production`, `HOST=0.0.0.0`, `PUBLIC_ORIGIN=https://your-domain`, and `TRUST_PROXY=true` if the host puts a proxy in front (most do). For safety the site refuses to start with `HOST=0.0.0.0` unless `NODE_ENV=production` and an `https://` `PUBLIC_ORIGIN` are both set - the message it prints says what to fix.
 - [ ] Razorpay dashboard: turn on **automatic capture** of payments (Account & Settings > Payment capture).
+  Together with the webhook below, this is what confirms a payment when the customer loses signal right
+  after paying: Razorpay tells the shop directly, without the customer's phone.
+- [ ] Put a CDN such as Cloudflare (free plan) in front of the site before promoting it on Instagram. It
+  serves photos and page files from servers near each visitor, so a sudden crowd mostly never reaches
+  your own server (then set `TRUST_PROXY=true`).
 - [ ] Razorpay: make one full **test-mode payment** on the hosted site and confirm the order shows "Payment received". Add the webhook `https://your-domain/api/webhooks/razorpay` (events `payment.captured`, `order.paid`). Only then switch to live keys.
 - [ ] Google sign-in: add the live `https://` address to the client ID's "Authorized JavaScript origins", then sign in once as a customer and once on `/admin` on the live site.
 - [ ] Daily backups set up: a scheduled `npm run backup` on the host, plus a regular copy kept off that disk (see "Back up your shop's data"). The database holds customer names, phones and addresses - keep it private.
+
+## Real-world situations (what happens if...)
+
+- **A customer double-taps Pay:** one order and one payment. Every answer the phone gets points to the same order.
+- **Capital letters or spaces in an email:** saved in small letters, so order tracking works however it is typed.
+- **Apostrophes and accents in names** (O'Brien, D'Souza, Hindi script): accepted everywhere. The PDF invoice
+  shows Latin letters only, so a name in Hindi script appears as "?" there.
+- **Photos straight from an iPhone:** iPhone Safari turns them into JPG by itself. On a computer, Safari converts
+  HEIC files in the browser; other browsers ask for a JPG. Very large photos are shrunk before uploading.
+- **"Reset my password":** there are no passwords. Customers sign in with Google (Google handles lost
+  passwords) and can always order as a guest. If you lose your phone with the authenticator app, run
+  `npm run admin-setup -- --reset` on the computer that runs the shop.
+- **Different time zones:** order times are stored in world time (UTC). Customers see dates in their own time
+  zone; the admin page, invoices and sales charts use India time.
+- **Signal lost right after paying:** the payment is confirmed by Razorpay's webhook even if the phone never
+  reports back, the confirmation email follows, and the shop remembers the order on that phone. Back at
+  checkout the customer sees "Good news: order BB-... went through" instead of paying twice.
+- **"Delete my account":** customers can do it themselves on the Your Account page. Orders stay as your
+  sales records, unlinked from the account.
+- **Sign in with Apple / "Hide My Email":** not offered (Google only, or guest checkout). A customer may type an
+  Apple relay address (`...@privaterelay.appleid.com`) at checkout; Apple only forwards mail from senders the
+  customer allowed, so order emails to such addresses may not arrive. Their order page and Track an Order
+  still work.
+- **A post goes viral:** see "Speed" below and the Cloudflare step in "Before going live".
 
 ## Speed
 
@@ -267,6 +296,15 @@ Measured with Google Lighthouse (simulated mid-range phone on slow 4G, stand-in 
 running on this computer): performance 95-98, main content visible in 1.8-2.3 seconds on the
 home, shop, product and checkout pages. Real-world speed also depends on your hosting, so
 re-measure the live site at https://pagespeed.web.dev after launch.
+
+**Crowds (load test on this laptop, one copy of the site, 180 connections at a time):** about 1,100 page
+views a second (typically 0.15 s each), 900 photos a second and 2,000 live-visitor pings a second, with no
+errors. In a rush of 2,000 people buying a product with 50 in stock, exactly 50 orders were saved and everyone
+else was told it sold out, at about 600 checkouts a second. So 10,000 people arriving within a minute or two is
+fine. 10,000 in the same second would wait in a queue for a few seconds. A CDN in front (see "Before going
+live") takes most of that load off the server. Many people on one shared mobile-network address are not
+treated as one person: the limits allow 30 orders per 10 minutes and 600 page requests a minute per address.
+The admin page's live-visitor counter tracks at most 5,000 open tabs.
 
 ## How it is protected
 

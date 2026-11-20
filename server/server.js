@@ -258,8 +258,12 @@ export function createApp(overrides = {}) {
 
   // ---------- API handlers ----------
 
+  const gatewayOrders = new Map(); // order id -> Razorpay order being created right now
+
   async function createOrder(req, res) {
-    await limit(req, 'order', 12, 10 * 60_000);
+    // Many customers can share one internet address (mobile networks in India often do), so this
+    // allows a burst of real orders while still stopping one person from flooding the shop.
+    await limit(req, 'order', 30, 10 * 60_000);
     checkOrigin(req);
     const co = checkoutInfo();
     if (co.mode === 'disabled') throw new HttpError(503, 'CHECKOUT_DISABLED', 'Online ordering is not open yet.');
@@ -286,7 +290,7 @@ export function createApp(overrides = {}) {
     if (order) {
       // Same submission retried (e.g. flaky network): reuse the order instead of duplicating it.
       if (order.payload_hash !== payloadHash) throw new HttpError(409, 'IDEMPOTENCY_MISMATCH', 'Your bag changed. Please try again.');
-      db.setToken(order.id, sha256(token));
+      db.addToken(order.id, sha256(token));
     } else {
       const row = {
         tokenHash: sha256(token), idemKey, payloadHash,
@@ -315,7 +319,7 @@ export function createApp(overrides = {}) {
         const again = db.byIdem(idemKey); // lost a race with an identical request (its stock is already held)
         if (!again) throw err;
         order = again;
-        db.setToken(order.id, sha256(token));
+        db.addToken(order.id, sha256(token));
       }
     }
 
@@ -329,15 +333,23 @@ export function createApp(overrides = {}) {
     const out = { ref: order.ref, token, status: order.status, mode: order.mode };
     if (order.mode === 'razorpay' && order.status === 'pending_payment') {
       if (!razorpay) throw new HttpError(503, 'CHECKOUT_DISABLED', 'Online payment is not available right now.');
-      let rzpId = order.razorpay_order_id;
+      let rzpId = db.byRef(order.ref).razorpay_order_id;
       if (!rzpId) {
+        // Two copies of the same order arriving together (a double tap) share ONE payment: the second
+        // waits for the first instead of asking Razorpay for another order.
+        let pending = gatewayOrders.get(order.id);
+        if (!pending) {
+          pending = razorpay.createOrder({ amountPaise: order.total * 100, receipt: order.ref })
+            .then((id) => db.setRazorpayOrder(order.id, id))
+            .finally(() => gatewayOrders.delete(order.id));
+          gatewayOrders.set(order.id, pending);
+        }
         try {
-          rzpId = await razorpay.createOrder({ amountPaise: order.total * 100, receipt: order.ref });
+          rzpId = await pending;
         } catch (err) {
           log.error(`[razorpay] ${err.message}`);
           throw new HttpError(502, 'GATEWAY_ERROR', 'We could not reach the payment service. Nothing was charged - please try again.');
         }
-        db.setRazorpayOrder(order.id, rzpId);
       }
       out.razorpay = { keyId: razorpay.keyId, orderId: rzpId, amount: order.total * 100, currency: 'INR' };
     }
@@ -421,8 +433,9 @@ export function createApp(overrides = {}) {
   }
 
   async function api(req, res, pathname) {
-    await limit(req, 'api', 240, 60_000);
     const route = `${req.method} ${pathname}`;
+    // Live-visitor pings have their own limit; they must not use up the allowance for real requests.
+    if (route !== 'POST /api/account/ping') await limit(req, 'api', 600, 60_000);
     if (route === 'GET /api/catalog') {
       const data = JSON.stringify(publicCatalog());
       const version = sha256(data);
@@ -639,7 +652,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (config.razorpay && !config.razorpay.webhookSecret) console.warn('[config] RAZORPAY_WEBHOOK_SECRET is not set - payments confirm only via the browser, webhooks are off.');
   if (config.razorpay && config.isProd && !config.razorpay.live) console.warn('[config] Running in production with Razorpay TEST keys.');
   if (config.redisUrl && config.isProd && isPlainRemoteRedis(config.redisUrl)) console.warn('[config] REDIS_URL uses plain redis:// to another computer - use rediss:// so the connection (and its password) is encrypted.');
-  server.listen(config.port, config.host, () => {
+  // backlog: how many brand-new connections may wait to be accepted during a sudden rush (e.g. a post
+  // going viral). The operating system may lower it (Windows allows about 200, Linux usually 4096).
+  server.listen({ port: config.port, host: config.host, backlog: 2048 }, () => {
     const co = checkoutInfo();
     console.log(`Bunayi Baby is running at http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${server.address().port}`);
     console.log(`Checkout: ${co.mode}${co.reason ? ` (${co.reason})` : ''}`);

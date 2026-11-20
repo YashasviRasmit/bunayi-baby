@@ -1,5 +1,5 @@
 // Page views. Each returns { title, body, after? } - `after(root)` wires up page-only behaviour.
-import { html, raw, mount, $, $$, state, cart, wishlist, account, money, api, go, TAGS, CATEGORIES } from './lib.js';
+import { html, raw, mount, $, $$, state, cart, wishlist, account, money, api, go, TAGS, CATEGORIES, lastOrder } from './lib.js';
 import { icon, art } from './art.js';
 import { media, SIZES, srcsetOf, productGrid, productCard, sectionHead, wishButton, searchProducts, toast, openPanel } from './ui.js';
 import { normaliseEmail } from './shared/rules.js';
@@ -490,6 +490,17 @@ export function orderView({ params }) {
       let o;
       try { o = await api.get(`/api/orders/${encodeURIComponent(params.token)}`); } catch (err) {
         if (!host.isConnected) return;
+        if (err.status === 0) {
+          // No signal: keep the order number on screen and try again as soon as the phone is back online.
+          const last = lastOrder.get();
+          const ref = last && last.token === params.token ? last.ref : '';
+          mount(host, html`<div class="empty"><p class="script">no signal</p><h1>You seem to be offline</h1>
+            <p class="muted">${ref ? html`Your order number is <strong>${ref}</strong>. ` : ''}If you paid, your payment is safe: it is confirmed with the bank even without this page. This page updates by itself when you are back online.</p>
+            <button type="button" class="btn btn-primary" data-order-retry>Try Again</button></div>`);
+          $('[data-order-retry]', host).addEventListener('click', load);
+          window.addEventListener('online', () => { if (host.isConnected) load(); }, { once: true });
+          return;
+        }
         mount(host, html`<div class="empty"><p class="script">hmm</p><h1>We could not find that order</h1><p class="muted">${err.status === 404 ? 'This order link is not valid.' : err.message}</p><a class="btn btn-primary" href="/account">Track an Order</a></div>`);
         return;
       }
@@ -518,7 +529,12 @@ export function orderView({ params }) {
           <p class="muted small">Please save your order number. You can check on this order any time from <a href="/account">Track an Order</a>.</p>
           <a class="btn btn-ghost" href="/shop">Keep Browsing</a>
         </div>`);
-      if (pending && polls < 8) { polls += 1; setTimeout(() => { if (host.isConnected) load(); }, 4000); }
+      // While waiting for the bank: check every 4 s for half a minute, then every 15 s for 5 more minutes.
+      if (pending && polls < 28) { polls += 1; setTimeout(() => { if (host.isConnected) load(); }, polls <= 8 ? 4000 : 15000); }
+      if (pending && polls >= 28) {
+        mount($('.order-card', host).appendChild(document.createElement('div')), html`<button type="button" class="btn btn-primary" data-order-recheck>Check Again</button>`);
+        $('[data-order-recheck]', host).addEventListener('click', () => { polls = 20; load(); });
+      }
     };
     await load();
   };
@@ -684,7 +700,7 @@ const INFO = {
     <h2>Who is browsing right now</h2><p>While a page of this shop is open and on screen, your browser tells us about every 30 seconds which page you are on, together with a random number that identifies this browser (not you). We keep this only in memory, for about a minute, so the shop owner can see how many people are browsing and which pages they are looking at. If you are signed in, the shop owner can also see your name and email next to the page you are on. Order links are never shared this way. Nothing about this is saved or used for advertising. We also keep a record of when customers sign in and out, together with the internet (IP) address used, to protect accounts. Only the newest entries are kept and only the shop owner can see them.</p>
     <h2>On your device</h2><p>Your bag, your wishlist and the random browser number above are kept in your browser's local storage. If you sign in, we set one essential cookie that keeps you signed in (for up to 30 days, or until you sign out). When you sign out, the copy of your bag and wishlist on that device is cleared; they stay saved in your account. We do not use advertising or tracking cookies.</p>
     <h2>Third parties</h2><p>Fonts and scripts are served from this website itself, except Google's sign-in script (only where the sign-in button is shown) and Razorpay's payment window (only when you pay online). We do not sell or share your personal information for marketing.</p>
-    <h2>Your choices</h2><p>To ask for your details or your account to be corrected or deleted, or to leave the newsletter, please <a href="/contact">contact us</a>.</p>`],
+    <h2>Your choices</h2><p>If you signed in with Google, you can delete your account yourself at any time on the <a href="/account">Your Account</a> page: this removes your account, saved details and synced bag and wishlist, and signs you out on every device. Orders are kept as the shop's sales records but are no longer linked to an account. To have order details corrected or removed, or to leave the newsletter, please <a href="/contact">contact us</a>.</p>`],
   terms: () => ['Terms and Conditions', 'the small print', html`${draft}
     <p>By placing an order with Bunayi Baby you agree to these terms.</p>
     <h2>Products</h2><p>All items are handmade; colours and sizes may vary slightly from photographs.</p>
