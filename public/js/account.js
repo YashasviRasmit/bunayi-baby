@@ -290,6 +290,25 @@ async function signOut(btn) {
   toast('You are signed out. Your bag and wishlist were cleared from this device.');
 }
 
+async function deleteAccount(btn) {
+  const typed = window.prompt('This deletes your account, saved details and synced bag and wishlist, and signs you out on every device. Your past orders stay with the shop but are no longer linked to an account.\n\nType DELETE to confirm.');
+  if (typed === null) return;
+  if (typed.trim().toUpperCase() !== 'DELETE') { toast('Your account was not deleted (the word did not match).'); return; }
+  btn.disabled = true;
+  try {
+    await api.del('/api/account/me', { confirm: 'DELETE' });
+  } catch (err) {
+    btn.disabled = false;
+    toast(err.message);
+    return;
+  }
+  account.customer = null;
+  forgetDevice();
+  try { window.google?.accounts?.id?.disableAutoSelect(); } catch { /* not loaded */ }
+  emit('account');
+  toast('Your account was deleted. You can still order as a guest any time.');
+}
+
 // ---------- Account page ----------
 const pageHead = (kicker, title, extra = '') => html`
   <section class="page-head"><div class="wrap"><p class="script">${kicker}</p><h1>${title}</h1>${extra}</div></section>`;
@@ -458,6 +477,11 @@ function signedInView() {
             <button type="button" class="link small" data-address-remove hidden>Remove saved details</button>
           </div>
         </form>
+        <div class="danger-zone">
+          <h2 class="small-h">Delete your account</h2>
+          <p class="small muted">Removes your account, saved details, synced bag and wishlist, and signs you out everywhere. Orders you placed are kept by the shop for its records, but are no longer linked to an account. This cannot be undone.</p>
+          <button type="button" class="link small danger-link" data-delete-account>Delete my account</button>
+        </div>
         <div class="sync-note">
           <p class="script">always with you</p>
           <p class="small muted">Your bag and wishlist are saved to your account: sign in on any device to pick up where you left off. Signing out clears them from this device only.</p>
@@ -471,6 +495,7 @@ function signedInView() {
 
   const after = (root) => {
     $('[data-signout]', root).addEventListener('click', (e) => signOut(e.currentTarget));
+    $('[data-delete-account]', root).addEventListener('click', (e) => deleteAccount(e.currentTarget));
     loadOrders($('[data-orders]', root));
     wireTrackOrder(root);
 

@@ -255,6 +255,64 @@ test('order emails: one confirmation per paid order, retried when the mail servi
   } finally { await quietShop.stop(); }
 });
 
+test('double tap on Pay: one order, one Razorpay payment, and every answer\'s order link works', async () => {
+  let gatewayCalls = 0;
+  const slowGateway = async (url, init) => {
+    gatewayCalls += 1;
+    await new Promise((r) => setTimeout(r, 150)); // Razorpay takes a moment to answer
+    return new Response(JSON.stringify({ id: `order_Slow${String(gatewayCalls).padStart(6, '0')}`, amount: JSON.parse(init.body).amount, currency: 'INR' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  const s = await start({ razorpay: RZP, fetchImpl: slowGateway });
+  try {
+    const body = orderFor(['berry-besties']);
+    const [a, b] = await Promise.all([s.post('/api/orders', body), s.post('/api/orders', body)]);
+    assert.deepEqual([a.status, b.status], [201, 201]);
+    const [first, second] = [await a.json(), await b.json()];
+    assert.equal(first.ref, second.ref, 'one order');
+    assert.equal(first.razorpay.orderId, second.razorpay.orderId, 'one payment');
+    assert.equal(gatewayCalls, 1, 'Razorpay was asked once');
+    assert.notEqual(first.token, second.token);
+    for (const t of [first.token, second.token]) assert.equal((await fetch(`${s.base}/api/orders/${t}`)).status, 200, 'both order links work');
+    // Paying with the FIRST answer's link works even though a second answer came later.
+    assert.equal((await s.post('/api/payments/razorpay/verify', payBody(first))).status, 200);
+    assert.equal(s.app.db.byRef(first.ref).status, 'paid');
+    // Tapping again later (bad connection) still returns the same, now paid, order.
+    const again = await (await s.post('/api/orders', body)).json();
+    assert.deepEqual([again.ref, again.status, again.razorpay], [first.ref, 'paid', undefined]);
+  } finally { await s.stop(); }
+});
+
+test('real-world details: capital letters in the email, apostrophes in names, many people on one mobile address', async () => {
+  const sent = [];
+  const s = await start({ allowOrderRequests: true, mailer: async (m) => { sent.push(m); } });
+  try {
+    for (const name of ["Asha O'Brien", 'Ravi D’Souza', 'Mary-Jane Smith-Jones', 'Dr. K. Iyer', 'अनन्या शर्मा']) {
+      const r = await s.post('/api/orders', { ...orderFor(['sunny-side']), details: { ...DETAILS, name, email: '  Asha.Rao@GMAIL.com ' } });
+      assert.equal(r.status, 201, name);
+      const o = s.app.db.byRef((await r.json()).ref);
+      assert.deepEqual([o.name, o.email], [name, 'asha.rao@gmail.com']);
+    }
+    // Looking the order up later with different capital letters still works.
+    const ref = s.app.db.raw.prepare('SELECT ref FROM orders ORDER BY id LIMIT 1').get().ref;
+    assert.equal((await s.post('/api/orders/lookup', { ref, email: 'ASHA.RAO@gmail.COM' })).status, 200);
+    // The apostrophes survive into the email and the invoice (curly ones become straight in the PDF).
+    await s.app.mail.drain();
+    assert.ok(sent[0].text.includes("Hi Asha,") && sent[1].text.includes('Hi Ravi,'));
+    const pdf = buildInvoicePdf({ order: s.app.db.raw.prepare("SELECT * FROM orders WHERE name LIKE 'Ravi%'").get(), store: { name: 'Bunayi Baby' } }).toString('latin1');
+    assert.ok(pdf.includes("(Ravi D'Souza)"));
+
+    // 300 shoppers behind one shared mobile-network address: their live-visitor pings do not use up
+    // the allowance for real requests, so browsing and checkout keep working for all of them.
+    const shared = { 'Content-Type': 'application/json' };
+    for (let batch = 0; batch < 650; batch += 50) { // 50 at a time: Windows refuses big bursts of new local connections
+      const pings = await Promise.all(Array.from({ length: 50 }, (_, i) => fetch(`${s.base}/api/account/ping`, { method: 'POST', headers: shared, body: JSON.stringify({ visitor: `visitor-${(batch + i) % 300}-abcdefgh`, page: '/' }) })));
+      assert.ok(pings.every((r) => r.status === 204), 'pings are allowed');
+    }
+    assert.equal((await fetch(`${s.base}/api/catalog`)).status, 200);
+    assert.equal((await s.post('/api/orders', orderFor(['shell-yeah']))).status, 201);
+  } finally { await s.stop(); }
+});
+
 test('order requests cannot be used to flood a stranger with emails (3 per address per hour)', async () => {
   let t = Date.now();
   const sent = [];

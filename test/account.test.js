@@ -3,6 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { startApp, TEST_CLIENT_ID } from './helpers.js';
 
 const DETAILS = { name: 'Asha Rao', email: 'asha.home@example.com', phone: '+91 98765 43210', line1: '12 Lake View Road', line2: '', city: 'Pune', state: 'Maharashtra', pincode: '411001', notes: '' };
@@ -362,5 +364,43 @@ test('an order placed with an expired or deleted session is a guest order', asyn
     const placed = await (await s.request('POST', '/api/orders', { body: order(), cookie })).json();
     assert.equal(s.app.db.byRef(placed.ref).customer_id, null);
     assert.equal((await s.request('GET', '/api/account/orders', { cookie })).status, 401);
+  } finally { await s.stop(); }
+});
+
+test('a customer can delete their account: data and sessions go, orders stay unlinked', async () => {
+  const s = await startApp();
+  try {
+    const cookie = await signIn(s);
+    const laptop = await signIn(s); // a second device
+    const saved = await s.request('PUT', '/api/account/address', { body: { ...DETAILS, line1: '77 Quiet Secret Garden Lane' }, cookie });
+    assert.equal(saved.status, 200);
+    assert.equal((await s.request('PUT', '/api/account/lists', { body: { cart: [{ id: 'berry-besties', variantId: '', qty: 1 }], wishlist: ['sunny-side'] }, cookie })).status, 200);
+    const placed = await s.request('POST', '/api/orders', { body: order(), cookie });
+    assert.equal(placed.status, 201);
+    const { ref } = await placed.json();
+
+    // Needs to be signed in, and needs the confirmation word.
+    assert.equal((await s.request('DELETE', '/api/account/me', { body: { confirm: 'DELETE' } })).status, 401);
+    assert.equal((await s.request('DELETE', '/api/account/me', { body: {}, cookie })).status, 400);
+    assert.equal((await s.request('DELETE', '/api/account/me', { body: { confirm: 'delete please' }, cookie })).status, 400);
+
+    const gone = await s.request('DELETE', '/api/account/me', { body: { confirm: 'DELETE' }, cookie });
+    assert.equal(gone.status, 200);
+    assert.match(gone.headers.getSetCookie().join(';'), /bb_sid=; .*Max-Age=0/);
+
+    const raw = s.app.db.raw;
+    assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM customers').get().n, 0);
+    assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM customer_lists').get().n, 0);
+    assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM customer_activity WHERE customer_id IS NOT NULL').get().n, 0);
+    assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM sessions WHERE kind = 'customer'").get().n, 0, 'signed out on every device');
+    // Both devices are signed out.
+    for (const c of [cookie, laptop]) assert.equal((await s.request('GET', '/api/account/orders', { cookie: c })).status, 401);
+    // The order stays (the shop's sales record) but belongs to no account.
+    const o = s.app.db.byRef(ref);
+    assert.equal(o.customer_id, null);
+    assert.equal(o.status, 'requested');
+    // The saved address is really gone from the database FILE, not just hidden (secure_delete).
+    const fileBytes = fs.readFileSync(path.join(s.dataDir, 'test.db')).toString('latin1');
+    assert.ok(!fileBytes.includes('77 Quiet Secret Garden Lane'), 'deleted details are overwritten on disk');
   } finally { await s.stop(); }
 });

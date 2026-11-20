@@ -174,7 +174,10 @@ test('order requests: totals, idempotency, privacy, tracking', async () => {
     assert.equal(view.shipping, 0);
     assert.equal(view.items[1].variantLabel, 'Pink');
     assert.doesNotMatch(JSON.stringify(view), /9876543210|Lake View|asha@example\.com/);
-    assert.equal((await fetch(`${s.base}/api/orders/${created.token}`)).status, 404, 'old token was rotated');
+    // A retry gets its own link and the first one keeps working (the browser may have kept either answer).
+    assert.equal((await fetch(`${s.base}/api/orders/${created.token}`)).status, 200, 'the first link still works after a retry');
+    const links = s.app.db.raw.prepare('SELECT token_hash FROM order_links WHERE order_id = ?').all(s.app.db.byRef(created.ref).id);
+    assert.ok(links.length >= 1 && links.every((l) => /^[0-9a-f]{64}$/.test(l.token_hash) && l.token_hash !== retry.token), 'only hashes are stored');
     assert.equal((await fetch(`${s.base}/api/orders/${'A'.repeat(43)}`)).status, 404);
 
     // The database stores only a hash of the token.
