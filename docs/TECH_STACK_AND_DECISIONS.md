@@ -6,7 +6,7 @@ Version numbers come from `package.json` and `package-lock.json`.*
 *Updated 13-14 November 2026: after a security review, the protections table in section 5 now includes
 the start-up safety check, the hourly pause on wrong admin codes, the quieter admin status reply and
 the rate limiter's size cap. Rate limits can also be kept in Redis (optional; see the GitHub README).
-83 automated tests: 80 run on Windows; 2 more need a Redis and 1 checks Linux file permissions, and all of them run in the automatic GitHub test run.*
+91 automated tests: 88 run on Windows; 2 more need a Redis and 1 checks Linux file permissions, and all of them run in the automatic GitHub test run. Browser tests (Playwright, Chromium / Firefox / WebKit) and an accessibility scan run in their own GitHub job.*
 
 ---
 
@@ -72,12 +72,13 @@ the rate limiter's size cap. Rate limits can also be kept in Redis (optional; se
 | Sign-in | Google Identity Services ("Sign in with Google") + own token check (`server/lib/auth.js`) | Google-hosted script | Customer and admin sign-in | Customers already have Google accounts; no passwords to store; only a public client ID is needed |
 | Second factor (admin) | Authenticator codes (TOTP, standard RFC 6238) written in-house (`server/routes/admin-totp.js`) | built on `node:crypto` | 6-digit code from your phone for the admin page | Works with Google Authenticator, Microsoft Authenticator, Authy, 1Password |
 | QR code (setup) | `qrcode` | 1.5.4 | Shows the authenticator QR code in the terminal (`npm run admin-setup`) | Small, single-purpose |
-| Testing | Node's built-in test runner (`node --test`) | built in | 83 automated tests: security, orders, payments, stock, emails, sign-in, admin, photos, Redis rate limits, backups | No test framework to install |
+| Testing | Node's built-in test runner (`node --test`) | built in | 91 automated tests: security, orders, payments, stock, emails, sign-in, admin, photos, Redis rate limits, backups, operations, SEO; coverage enforced in CI | No test framework to install |
+| Browser tests | `@playwright/test` + `@axe-core/playwright` | 1.65.0 / 4.14.0 (dev only) | Real Chromium, Firefox and WebKit click through the shop; WCAG 2.1 AA accessibility scan | Catches what unit tests cannot: layout, real browsers, accessibility |
 | Settings | `.env` file read by Node's built-in `process.loadEnvFile` (`server/lib/config.js`) | built in | Keys, admin email, mode switches | No extra package; wrong values stop the server at start instead of failing later |
 | Owner tools | `npm run orders`, `npm run admin-setup`, `npm run backup` (`server/tools/`) | - | List/show orders, change status, list subscribers; set up the authenticator; safe, checked database backups | Works even without the admin page |
 
-Only **three** packages are installed for the live site (`esbuild`, `qrcode`, `sharp`). The five
-others are only used when developing.
+Only **five** packages are installed for the live site (`esbuild`, `qrcode`, `sharp`, `nodemailer` and `@redis/client`; the last two load only when email or Redis is switched on). The two
+others (`@playwright/test`, `@axe-core/playwright`) are only used for the browser tests.
 
 ---
 

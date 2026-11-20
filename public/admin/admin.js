@@ -814,6 +814,76 @@ async function refreshLive(box) {
       : h('p', { class: 'muted small' }, 'Nobody is browsing at the moment. A visitor shows up here a few seconds after opening the shop and drops off about a minute after closing it.'));
 }
 
+/** Visitor statistics: one bar per day (or per month for long periods), with empty days filled in. */
+function trafficSection(t, days, periodName) {
+  if (!t) return null;
+  const monthly = !days || days > 90;
+  const byKey = new Map();
+  for (const r of t.series) {
+    const key = monthly ? r.day.slice(0, 7) : r.day;
+    const cur = byKey.get(key) || { key, visitors: 0, views: 0 };
+    cur.visitors += r.visitors; cur.views += r.views;
+    byKey.set(key, cur);
+  }
+  let points = [...byKey.values()].sort((a, b) => a.key.localeCompare(b.key));
+  if (!monthly) {
+    // Every day of the period, so quiet days show as empty bars instead of disappearing.
+    const istToday = new Date(Date.now() + 330 * 60_000);
+    points = Array.from({ length: days }, (_, i) => {
+      const d = new Date(istToday.getTime() - (days - 1 - i) * 86_400_000).toISOString().slice(0, 10);
+      return byKey.get(d) || { key: d, visitors: 0, views: 0 };
+    });
+  }
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Visitors'),
+    h('p', { class: 'muted small' }, 'Counted by the shop itself: daily totals only. No cookies, no tracking scripts, and no visitor is stored.'),
+    h('div', { class: 'stats' },
+      stat('Visitors', String(t.visitors), 'each browser counted once a day'),
+      stat('Page views', String(t.views)),
+      stat('Pages per visitor', t.visitors ? (t.views / t.visitors).toFixed(1) : '–')),
+    barChart({
+      title: `Visitors per ${monthly ? 'month' : 'day'} (${periodName})`, points, unit: monthly ? 'month' : 'day',
+      value: (pt) => pt.visitors, format: (v) => String(v), describe: (pt) => `${pt.visitors} visitor${pt.visitors === 1 ? '' : 's'}, ${pt.views} page view${pt.views === 1 ? '' : 's'}`,
+    }),
+    h('div', { class: 'grid2' },
+      h('div', {}, h('h3', {}, 'Most viewed pages'), simpleTable([['Page'], ['Views', true]], t.pages.map((p) => [p.label, String(p.views)]), 'No visits in this period yet.')),
+      h('div', {}, h('h3', {}, 'Where visitors came from'),
+        h('p', { class: 'muted small' }, 'Other websites and apps that sent visitors (people who typed the address are not listed).'),
+        simpleTable([['Site'], ['Visitors', true]], t.sources.map((s) => [s.source, String(s.visits)]), 'No visitors from other sites yet.'))));
+}
+
+/** Site health: is everything working, and when was the last backup? */
+async function healthSection(box) {
+  let d;
+  try { d = await api('GET', '/api/admin/health'); } catch (err) { if (box.isConnected) fill(box, h('h2', {}, 'Site health'), h('p', { class: 'error small' }, err.message)); return; }
+  if (!box.isConnected) return;
+  const backupNote = !d.backups.everyHours ? 'automatic backups are off (BACKUP_EVERY_HOURS=0)'
+    : d.backups.lastError ? `LAST BACKUP FAILED: ${d.backups.lastError}`
+      : `automatic, every ${d.backups.everyHours} hours`;
+  const backupOld = d.backups.everyHours && (d.backups.ageHours === null || d.backups.ageHours > d.backups.everyHours * 2);
+  const problems = [
+    !d.ok && 'The database is not answering. Restart the site; if it continues, restore the newest backup (see docs/OPERATIONS.md).',
+    backupOld && 'No recent backup. Check the "backups" folder and the log for errors.',
+    d.emails.gaveUp && `${d.emails.gaveUp} order email(s) could not be sent after several tries. Check the email settings in .env.`,
+    d.errors.last24h && `${d.errors.last24h} error(s) in the last 24 hours - see below and the log file.`,
+  ].filter(Boolean);
+  fill(box,
+    h('h2', {}, 'Site health'),
+    problems.length
+      ? h('div', { class: 'notice notice-warn' }, h('strong', {}, 'Needs a look:'), h('ul', {}, problems.map((p) => h('li', {}, p))))
+      : h('p', { class: 'ok-msg' }, '✓ Everything is working.'),
+    h('div', { class: 'stats' },
+      stat('Database', d.ok ? 'OK' : 'NOT ANSWERING'),
+      stat('Running for', d.uptimeHours < 48 ? `${d.uptimeHours} h` : `${Math.round(d.uptimeHours / 24)} days`, `since ${when(d.startedAt)}`),
+      stat('Last backup', d.backups.last ? when(d.backups.last) : 'none yet', backupNote),
+      stat('Order emails', d.emails.on ? 'On' : 'Off', d.emails.on ? `${d.emails.waiting} waiting, ${d.emails.gaveUp} failed` : 'set up SMTP in .env to send them'),
+      stat('Problem alerts', d.alerts.on ? 'On' : 'Off', d.alerts.on ? 'emailed to the admin Gmail, at most hourly' : 'need the order-email settings'),
+      stat('Errors (24 h)', d.errors.last24h === null ? '–' : String(d.errors.last24h))),
+    d.errors.recent.length
+      ? h('details', {}, h('summary', {}, 'Latest errors'), simpleTable([['When'], ['What happened']], d.errors.recent.map((e) => [when(e.at), e.message]), ''))
+      : null);
+}
+
 async function dashboardView(panel) {
   const days = state.dashDays ?? 30;
   const d = await api('GET', `/api/admin/insights?days=${days}`);
@@ -824,12 +894,15 @@ async function dashboardView(panel) {
     PERIOD_OPTIONS.map(([v, label]) => { const o = h('option', { value: String(v) }, label); if (v === days) o.selected = true; return o; }));
 
   const liveBox = h('section', { class: 'card live', 'aria-live': 'off' }, h('p', { class: 'muted' }, 'Checking who is online…'));
+  const healthBox = h('section', { class: 'card', 'aria-live': 'polite' }, h('h2', {}, 'Site health'), h('p', { class: 'muted' }, 'Checking…'));
 
   const statusRows = s.byStatus.sort((a, b) => b.count - a.count).map((r) => [statusPill(r.status), String(r.count), inr(r.total)]);
 
   fill(panel,
     h('div', { class: 'toolbar' }, h('h1', { class: 'grow' }, 'Dashboard'), periodSelect),
+    healthBox,
     liveBox,
+    trafficSection(d.traffic, days, periodName),
 
     h('section', { class: 'card' },
       h('h2', {}, 'Sales & orders'),
@@ -888,6 +961,7 @@ async function dashboardView(panel) {
 
     h('p', { class: 'muted small' }, `Revenue, sales and customer figures leave out cancelled orders (they appear only under Orders by status). Dates use Indian time. Updated ${when(d.generatedAt)}.`));
 
+  healthSection(healthBox);
   stopLive();
   refreshLive(liveBox);
   state.liveTimer = setInterval(() => refreshLive(liveBox), 15_000);

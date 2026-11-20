@@ -36,7 +36,7 @@ export function media(product, { index = 0, eager = false, alt, cls = '', sizes 
     return html`<img class="${cls}" src="${thumb ? small : large}" ${srcset ? html`srcset="${srcset}" sizes="${sizes}"` : ''} alt="${alt ?? `${product.name} ${product.subtitle}`.trim()}" loading="${eager ? 'eager' : 'lazy'}" decoding="async" ${priority ? raw('fetchpriority="high"') : ''}>`;
   }
   const label = product ? `${product.name}: photo coming soon` : 'Photo coming soon';
-  return html`<div class="ph ph-${toneOf(product?.id)} ${cls}" role="img" aria-label="${label}">${art.placeholder}<span>photo coming soon</span></div>`;
+  return html`<div class="ph ph-${toneOf(product?.id)} ${cls}" role="img" aria-label="${label}">${art.placeholder}<span aria-hidden="true">photo coming soon</span></div>`;
 }
 
 export function wishButton(p, cls = '') {
@@ -64,7 +64,7 @@ export function productCard(p, { eager = false } = {}) {
           ${!p.inStock
             ? html`<span class="soldout">Sold out</span>`
             : hasOptions
-              ? html`<a class="quick" href="${href}" aria-label="Choose a colour for ${p.name}">${icon('arrow')}<span>Options</span></a>`
+              ? html`<a class="quick" href="${href}" aria-label="Options for ${p.name} (choose a colour)">${icon('arrow')}<span>Options</span></a>`
               : html`<button type="button" class="quick" data-action="quick-add" data-id="${p.id}" aria-label="Add ${p.name} to bag">${icon('plus')}<span>Add</span></button>`}
         </div>
       </div>

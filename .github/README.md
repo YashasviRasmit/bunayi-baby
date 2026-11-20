@@ -7,7 +7,7 @@
 A full-stack e-commerce site for a small handmade-crochet business, built **without a framework**:
 a vanilla-JavaScript single-page storefront, a hand-written Node.js HTTP server and SQLite.
 It has five runtime dependencies (`esbuild`, `sharp`, `qrcode`, `nodemailer` and the official Redis client
-`@redis/client`), 83 automated tests, and security and speed designed in from the start.
+`@redis/client`), 91 automated tests plus browser tests in three engines, and security and speed designed in from the start.
 
 **Highlights**
 
@@ -24,6 +24,12 @@ It has five runtime dependencies (`esbuild`, `sharp`, `qrcode`, `nodemailer` and
   small hand-written writer, no PDF library)
 - Feature switches in `.env` (`PAYMENTS_ENABLED`, `EMAILS_ENABLED`), validated at start-up
 - Custom Orders page with example photos and reviews managed from the admin page
+- Operations built in: daily log files, problem alerts by email (rate-limited), automatic database backups,
+  a database-checking `/healthz` and a Site health card, crash handling with a restart supervisor
+- Privacy-friendly visitor statistics: daily totals only (no cookies, no visitor ids stored), counted in
+  memory and written in batches so a traffic spike costs no extra database writes
+- SEO rendered on the server: per-page titles and descriptions, canonical links, Open Graph tags,
+  schema.org Product data and a generated `sitemap.xml`
 - Photo pipeline: originals dropped in a folder become responsive WebP images automatically
 - Per-IP rate limits kept in Redis when configured (shared between server processes, kept across
   restarts), with automatic fallback to in-memory counting if Redis is unreachable
@@ -37,6 +43,7 @@ It has five runtime dependencies (`esbuild`, `sharp`, `qrcode`, `nodemailer` and
 - [Testing](#testing)
 - [Security design](#security-design)
 - [Performance](#performance)
+- [Operations](#operations)
 - [Trade-offs](#trade-offs)
 - [Limits and what would change at scale](#limits-and-what-would-change-at-scale)
 - [Project layout](#project-layout)
@@ -169,7 +176,12 @@ Other commands:
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Runs the 83 automated tests (2 of them need a Redis, see below; 1 checks Linux file permissions) |
+| `npm test` | Runs the 91 automated tests (2 of them need a Redis, see below; 1 checks Linux file permissions) |
+| `npm run test:e2e` | Browser tests in Chromium, Firefox and WebKit (run `npx playwright install` once) |
+| `npm run test:coverage` | Tests with coverage, failing below 90% lines / 80% branches / 85% functions |
+| `npm run check` | Everything that must pass before a deploy (syntax, audit, tests) |
+| `npm run serve` | Runs the server and restarts it after a crash (back-off, gives up after 5 crashes in 2 minutes) |
+| `npm run loadtest` | Crowd test against a throwaway copy (`-- --requests 10000 --concurrency 150`) |
 | `npm run dev` | Restarts the server when server files change |
 | `npm run orders` | Lists orders; `orders show BB-XXXXXXXX`, `orders set BB-XXXXXXXX shipped` |
 | `npm run admin-setup` | Creates the authenticator secret and shows a QR code in the terminal |
@@ -186,7 +198,7 @@ main [README.md](../README.md).
 npm test
 ```
 
-83 tests in 9 files, using Node's built-in test runner (`node:test`) and no test framework. Each test
+91 tests in 10 files, using Node's built-in test runner (`node:test`) and no test framework. Each test
 starts a **real HTTP server on a random port** with its own temporary data folder, database and
 photos folder, so tests never touch real data and can run in any order.
 
@@ -207,6 +219,8 @@ TEST_REDIS_URL=redis://localhost:6379 npm test
 | [`dashboard.test.js`](../test/dashboard.test.js) | Dashboard numbers, live visitors, activity log |
 | [`hardening.test.js`](../test/hardening.test.js) | Start-up safety check, rate-limiter memory cap, only real IP addresses accepted from `X-Forwarded-For` |
 | [`backup.test.js`](../test/backup.test.js) | Backups made while the database is open, the live file left unchanged, health-checked copies, rotation that never touches other files, backup files readable only by the shop account (Linux), clear errors, the command run end to end |
+| [`shop.test.js`](../test/shop.test.js) | Payment switch, the last-item race (2 buyers, 20 buyers for 3 items), hold expiry and late payments, double-tap payments, email exactly-once and retries, per-address email cap, PDF invoice structure and escaping |
+| [`ops.test.js`](../test/ops.test.js) | Log files and rotation, alert throttling, automatic backups (due, skipped, failing), visitor statistics (no ids on disk), page tags and sitemap, health checks, the bundler, the photo watcher |
 | [`redis.test.js`](../test/redis.test.js) | Redis rate limiter: the exact transaction sent, fallback to memory when Redis is missing, failing, slow or answering nonsense, a server with unreachable Redis still limiting, every `limit()` call awaited; with a real Redis: key expiry, two servers sharing one limit, limits surviving a restart |
 
 Google sign-in is tested with a **fake Google**: the test helper generates its own RSA key pair, hands
@@ -217,7 +231,20 @@ RFC's own test vector.
 GitHub Actions ([`.github/workflows/test.yml`](workflows/test.yml)) runs the suite on every push and
 pull request on Linux (Node 22.13, the minimum, plus 22.x and 24.x) and Windows, after a syntax check
 of every browser file and a dependency audit. A second job starts a real Redis 7 service and runs the
-whole suite again with `TEST_REDIS_URL` set.
+whole suite again with `TEST_REDIS_URL` set, **measuring coverage** and failing below 90% of lines,
+80% of branches or 85% of functions (currently about 97% / 84% / 94%).
+
+**Browser tests** ([`e2e/shop.spec.js`](../e2e/shop.spec.js), Playwright) click through a throwaway copy of the
+shop that serves the same minified bundles as production, in **Chromium, Firefox and WebKit on an iPhone-sized
+screen**:
+- placing an order, sold-out and "only 2 left" products, and form errors;
+- navigation on phone and desktop, with no sideways scrolling;
+- the owner editing stock on the admin page;
+- an **axe accessibility scan** (WCAG 2.1 AA) of seven pages that fails on any serious issue.
+
+They run in their own GitHub job. The first run found and fixed low-contrast text and link labels that did
+not match their visible words. Dependabot proposes package and Action updates weekly
+([`dependabot.yml`](dependabot.yml)), after a 7-day cooldown.
 
 ---
 
@@ -282,6 +309,24 @@ performance 95 to 98, largest contentful paint 1.8 to 2.3 s on the home, shop, p
 
 ---
 
+## Operations
+
+How to deploy, roll back and recover is in [docs/OPERATIONS.md](../docs/OPERATIONS.md); every API address is in
+[docs/API.md](../docs/API.md); every table is in [docs/DATABASE.md](../docs/DATABASE.md). In short:
+
+- **Deploy:** green checks, then `npm run check` and `npm run backup`, a `release-YYYY-MM-DD` tag,
+  `npm ci --omit=dev`, restart, and check `/healthz`.
+- **Rollback:** check out the previous release tag and restart. Schema changes are additive only
+  (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN`), so older code runs on newer data.
+- **Recovery:** automatic backups every 24 hours (`VACUUM INTO` + `PRAGMA integrity_check`, newest 14), plus a
+  written restore procedure with a practice run.
+- **Monitoring:** `/healthz` checks the database (for an external uptime monitor); the Dashboard's Site health card
+  shows the last backup, email outbox, and errors in the last 24 hours. Every logged error triggers an owner email,
+  throttled to one an hour. Unhandled rejections are logged; uncaught exceptions are logged, alerted, and followed by
+  a clean shutdown so the supervisor restarts the process.
+
+---
+
 ## Limits and what would change at scale
 
 The design targets a small shop on a single server. Moving to many servers or heavy traffic would mean:
@@ -291,9 +336,10 @@ The design targets a small shop on a single server. Moving to many servers or he
    (and possibly sessions) would move there too.
 3. **Background jobs:** send emails and notifications from a queue with retries, instead of in the request.
 4. **Images:** serve photos from object storage through a CDN.
-5. **SEO and link previews:** render page titles, descriptions and Open Graph tags on the server for each
-   URL, and generate a `sitemap.xml`.
-6. **Operations:** automated database backups, error monitoring and uptime alerts.
+5. **Observability:** ship the daily log files to a log service and add metrics (request rates, latencies)
+   alongside the built-in health card, alert emails and `/healthz`.
+6. **Deploys:** a container image and a pipeline that deploys automatically when the checks pass (today:
+   a documented manual deploy with release tags and a rollback procedure).
 
 ---
 
@@ -310,13 +356,15 @@ public/              everything the browser downloads
   dist/              generated minified bundles (not committed)
 server/
   server.js          HTTP server, security headers, static files, core API
-  lib/               config, db, catalog, auth, razorpay, stock, mail + invoice, ratelimit + redis, images, assets, presence
+  lib/               config, db, catalog, auth, razorpay, stock, mail + invoice, ratelimit + redis, images, assets,
+                     presence, ops (logs, alerts, backups), analytics, seo
   routes/            account.js, admin.js, admin-catalog.js, admin-photos.js, admin-totp.js, admin-insights.js
-  tools/             command-line tools (orders, admin setup)
+  tools/             orders, admin-setup, backup, serve (restart supervisor), check (pre-deploy), loadtest
 data/catalog.json    products, prices and shop settings
 photos/              original product photos (kept locally, not in the repository; converted into public/images/)
-test/                83 tests + shared helpers (temporary servers, fake Google, TOTP, Redis prefixes)
-docs/                technical report: decisions, challenges, roadmap
+test/                91 tests + shared helpers (temporary servers, fake Google, TOTP, Redis prefixes)
+e2e/                 browser tests (Playwright) + accessibility scans, against a throwaway copy
+docs/                API.md, DATABASE.md, OPERATIONS.md, and the technical report (decisions, roadmap)
 ```
 
 More detail: the [technical report](../docs/TECH_STACK_AND_DECISIONS.md) covers every decision and the

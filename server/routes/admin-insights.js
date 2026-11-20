@@ -157,15 +157,18 @@ export function createInsights({ raw, catalog, presence }) {
   }
 
   /** Who is on the shop right now (from server/lib/presence.js). */
+  /** "Product: Berry Besties", "Home", ... for a cleaned page path. */
+  function pageLabel(page) {
+    const m = /^\/product\/([a-z0-9-]+)$/.exec(page);
+    if (m) return productName(m[1]) ? `Product: ${productName(m[1])}` : 'Product page';
+    return { '/': 'Home', '/shop': 'Shop', '/keychains': 'Keychains', '/floral-collection': 'Floral Collection', '/cute-characters': 'Cute Characters', '/wishlist': 'Wishlist', '/checkout': 'Checkout', '/account': 'Account', '/order': 'Order confirmation', '/our-story': 'Our Story', '/custom-orders': 'Custom Orders', '/contact': 'Contact', '/shipping': 'Shipping info', '/returns': 'Returns', '/faqs': 'FAQs', '/privacy': 'Privacy', '/terms': 'Terms' }[page] || 'Other page';
+  }
+
   function live() {
     const online = presence.online();
     const ids = [...new Set(online.map((v) => v.customerId).filter((id) => Number.isSafeInteger(id)))];
     const people = new Map(ids.length ? q.customersByIds.all(JSON.stringify(ids)).map((c) => [c.id, c]) : []);
-    const label = (page) => {
-      const m = /^\/product\/([a-z0-9-]+)$/.exec(page);
-      if (m) return productName(m[1]) ? `Product: ${productName(m[1])}` : 'Product page';
-      return { '/': 'Home', '/shop': 'Shop', '/keychains': 'Keychains', '/floral-collection': 'Floral Collection', '/cute-characters': 'Cute Characters', '/wishlist': 'Wishlist', '/checkout': 'Checkout', '/account': 'Account', '/order': 'Order confirmation', '/our-story': 'Our Story', '/custom-orders': 'Custom Orders','/contact': 'Contact', '/shipping': 'Shipping info', '/returns': 'Returns', '/faqs': 'FAQs', '/privacy': 'Privacy', '/terms': 'Terms' }[page] || 'Other page';
-    };
+    const label = pageLabel;
     const pages = new Map();
     for (const v of online) pages.set(v.page, (pages.get(v.page) || 0) + 1);
     const customers = online.filter((v) => people.has(v.customerId)).map((v) => {
@@ -192,5 +195,5 @@ export function createInsights({ raw, catalog, presence }) {
     }));
   }
 
-  return { insights, live, customerActivity };
+  return { insights, live, customerActivity, pageLabel };
 }

@@ -1,0 +1,33 @@
+# Dependabot opens a pull request when a package or a GitHub Action has a newer version, once a week.
+# Each pull request runs the full test suite (unit, Redis, coverage and browser tests) before it can be merged.
+# Security fixes are proposed as soon as they are published, independent of this schedule.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    # Wait a week before proposing a brand-new release: hijacked package releases are usually caught by then.
+    cooldown:
+      default-days: 7
+    groups:
+      dev-tools:
+        dependency-type: development
+    commit-message:
+      prefix: deps
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: Asia/Kolkata
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci

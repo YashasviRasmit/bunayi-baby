@@ -16,6 +16,20 @@ let lastSent = 0;
 let lastPage = '';
 let present = false; // the server currently counts us as online
 let ready = false;
+let source = null; // where this visit came from (the other site's name), sent once
+
+/** "instagram.com" for a visitor who arrived from Instagram; utm_source wins when a link carries one. */
+function arrivedFrom() {
+  try {
+    const utm = new URLSearchParams(location.search).get('utm_source');
+    if (utm) return utm.slice(0, 60);
+    if (document.referrer) {
+      const host = new URL(document.referrer).hostname;
+      if (host && host !== location.hostname) return host;
+    }
+  } catch { /* unusual address: no source */ }
+  return '';
+}
 
 function visitorId() {
   if (visitor) return visitor;
@@ -54,6 +68,11 @@ function ping() {
   lastSent = Date.now();
   lastPage = page;
   present = true;
+  if (source === null) {
+    source = arrivedFrom();
+    send({ visitor: visitorId(), page, ...(source ? { source } : {}) });
+    return;
+  }
   send({ visitor: visitorId(), page });
 }
 

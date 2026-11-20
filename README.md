@@ -212,8 +212,9 @@ switches back by itself once Redis is reachable again. Restart the site after ch
 
 ## Back up your shop's data
 
-All orders, customer accounts and newsletter sign-ups live in one file, `data/bunayi.db`, and
-nothing backs it up automatically. Make a backup with:
+All orders, customer accounts and newsletter sign-ups live in one file, `data/bunayi.db`.
+**While the site runs, it makes a backup by itself every 24 hours** (`BACKUP_EVERY_HOURS` in `.env`;
+the Dashboard's Site health card shows when the last one was made). To make one right now:
 
 ```bash
 npm run backup
@@ -227,13 +228,27 @@ orders, customer accounts and sign-ups the backup contains.
 - **Copy it somewhere else too.** A backup on the same disk does not help if that disk fails. To
   write straight to a USB drive: `npm run backup -- --to "E:\Bunayi backups"` (use your drive's letter).
 - `--keep 30` keeps 30 backups instead of 14; `--keep 0` never deletes any.
-- **How often:** daily once real orders arrive. Most hosting services can run a command on a
-  schedule ("cron job" or "scheduled job"): have it run `npm run backup` every night.
+- **How often:** the automatic daily backup covers this. Add `npm run backup` by hand before any update.
 - **Keep backups private:** they contain customer names, phones and addresses. They are never
   uploaded to GitHub.
 - **To restore:** stop the site (Ctrl + C), keep the current `data/bunayi.db` somewhere safe, copy the
   backup file to `data/bunayi.db`, (if needed, copy the matching `catalog-....json` to
-  `data/catalog.json`), then start the site again.
+  `data/catalog.json`), then start the site again. The full step-by-step guide, including a practice run,
+  is in [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
+## Keeping an eye on the shop
+
+- **Dashboard → Site health** (admin page): is the database answering, when was the last backup, are
+  emails going out, and any errors in the last 24 hours.
+- **Problem emails:** once the order-email settings are filled in, errors are emailed to your admin Gmail,
+  at most one email an hour (`ALERT_EMAILS=off` turns this off).
+- **Log files:** `data/logs/` has one file per day (newest 30 kept). The `ERROR` lines say what went wrong.
+- **Dashboard → Visitors:** visitors per day, the most viewed pages, and which sites sent people
+  (for example instagram.com). Only daily totals are kept: no cookies and no tracking scripts.
+- **If the site ever stops**, hosting services start it again by themselves. On your own computer, run
+  `npm run serve` instead of `npm start` and it restarts itself within seconds.
+- **When it is live**, add a free uptime monitor (UptimeRobot) on `https://your-domain/healthz`, so you
+  hear about it within minutes if the shop is down. Steps: [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Before going live
 
@@ -251,7 +266,9 @@ orders, customer accounts and sign-ups the backup contains.
   your own server (then set `TRUST_PROXY=true`).
 - [ ] Razorpay: make one full **test-mode payment** on the hosted site and confirm the order shows "Payment received". Add the webhook `https://your-domain/api/webhooks/razorpay` (events `payment.captured`, `order.paid`). Only then switch to live keys.
 - [ ] Google sign-in: add the live `https://` address to the client ID's "Authorized JavaScript origins", then sign in once as a customer and once on `/admin` on the live site.
-- [ ] Daily backups set up: a scheduled `npm run backup` on the host, plus a regular copy kept off that disk (see "Back up your shop's data"). The database holds customer names, phones and addresses - keep it private.
+- [ ] Backups: automatic every 24 hours while the site runs (point `BACKUP_DIR` at a second disk if the host has one), plus a regular copy kept off that disk (see "Back up your shop's data"). The database holds customer names, phones and addresses - keep it private.
+- [ ] Uptime monitor on `https://your-domain/healthz`, and the order-email settings filled in so problem alerts reach you.
+- [ ] Follow the deploy steps in [docs/OPERATIONS.md](docs/OPERATIONS.md) (checks, release tag, `npm ci --omit=dev`), and practise one restore.
 
 ## Real-world situations (what happens if...)
 
@@ -335,11 +352,17 @@ public/                  everything the browser loads
 server/server.js         web server, API, security headers
 server/lib/              settings, database, catalogue, Google sign-in + sessions (auth.js),
                          Razorpay, rate limiter (ratelimit.js) + optional Redis connection (redis.js),
-                         photo optimiser, minifier, live visitors (presence.js)
+                         photo optimiser, minifier, live visitors (presence.js), stock (stock.js),
+                         order emails + PDF invoice (mail.js, invoice.js), log files, alerts and
+                         automatic backups (ops.js), visitor statistics (analytics.js), search-engine tags (seo.js)
 server/routes/           account.js (customer accounts, live-visitor pings),
                          admin*.js (admin page; admin-insights.js = dashboard numbers)
-server/tools/            orders.js (order tool), admin-setup.js (authenticator setup), backup.js (backups)
+server/tools/            orders.js (order tool), admin-setup.js (authenticator setup), backup.js (backups),
+                         serve.js (restart after a crash), check.js (checks before a deploy), loadtest.js
 test/                    automated tests (*.test.js) and shared helpers
-docs/                    technical report: stack, decisions, roadmap
-.github/                 the project's GitHub page (README.md) and the automatic test run (workflows/)
+e2e/                     browser tests (real Chrome, Firefox and Safari's engine) + accessibility checks
+docs/                    API.md (every API address), DATABASE.md (every table), OPERATIONS.md
+                         (deploy, roll back, recover, monitor), and the technical report
+.github/                 the project's GitHub page (README.md), the automatic test run (workflows/),
+                         weekly update requests (dependabot.yml) and the pull-request checklist
 ```

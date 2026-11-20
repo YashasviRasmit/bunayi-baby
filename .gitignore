@@ -23,6 +23,15 @@ backup/
 backups/
 *.csv
 
+# Log files (they can contain internet addresses and masked emails)
+logs/
+*.log
+
 # Original product photos stay on the owner's computer; the site serves the converted
 # WebP copies in public/images/, which are committed
 photos/
+
+# Browser test results
+e2e/.state.json
+test-results/
+playwright-report/
